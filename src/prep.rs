@@ -14,7 +14,7 @@ use terrio::ops::contour::{ContourOptions, contour};
 use terrio::ops::translate::{Scale, TranslateOptions, translate};
 
 use crate::util::{py_json_dumps, py_str, truthy};
-use crate::{config, dem, osm};
+use crate::{census, config, dem, osm};
 
 const ENDPOINTS: [&str; 3] = [
     "https://overpass-api.de/api/interpreter",
@@ -702,5 +702,13 @@ pub fn prep(slug: &str, data_override: Option<&Path>, skip_osm: bool) -> Result<
         fetch_osm(&cfg, &d)?;
     }
     vectorize(&cfg, &d)?;
+    if cfg
+        .get("prep")
+        .and_then(|p| p.get("census_grid"))
+        .map(truthy)
+        .unwrap_or(false)
+    {
+        census::prepare(&cfg, &d, None)?;
+    }
     Ok(())
 }

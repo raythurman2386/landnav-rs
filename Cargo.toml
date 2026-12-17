@@ -28,3 +28,4 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 terrio = "0.14.2"
 ureq = { version = "2", features = ["json", "gzip"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }

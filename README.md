@@ -35,6 +35,7 @@ If you do not have `rustgis-cli` on your `PATH`, `prep` and `declination` still 
 - **Deterministic builds**: emits the RustGIS command stream from shared standards plus area config; golden command fixtures catch regressions.
 - **Audit tooling**: validates saved projects against the cartographic checklist; `materialize` exports a committed project back to offline prep fixtures.
 - **ArcGIS helper**: fetch an ArcGIS FeatureServer/MapServer layer to GeoJSON for a bounding box.
+- **Optional thematic layers**: `prep.census_grid` (or `landnav census-grid <slug>`) adds the U.S. Census Bureau 2026 Statistical Grid housing layer (`census_housing.geojson`) with housing-unit and group-quarters address counts. It downloads/caches the regional GeoPackage and ACLF files, filters cells through the GeoPackage spatial index to the map frame before joining and reprojecting, and writes a WGS 84 GeoJSON with a `HU_CLASS` field. Off by default, so existing sheets and command fixtures are unchanged; place the layer beneath contours/roads in `layers` for a legible overlay.
 
 ## Requirements
 
@@ -46,6 +47,7 @@ If you do not have `rustgis-cli` on your `PATH`, `prep` and `declination` still 
   - Copernicus GLO-30: `copernicus-dem-30m.s3.amazonaws.com`
   - SRTM/skadi: `s3.amazonaws.com/elevation-tiles-prod/skadi`
   - OSM API: `api.openstreetmap.org` (and Overpass endpoints when using Overpass)
+  - U.S. Census Statistical Grid (only when `prep.census_grid` is enabled): `www2.census.gov`
 
 No Python or GDAL installation is required.
 
@@ -106,6 +108,7 @@ rustgis-cli run --project projects/kilauea_landnav.rgis \
 | `landnav fixture <slug> [--out FILE]` | Regenerate a golden command fixture for an area. |
 | `landnav materialize <slug> <project> <target>` | Export a saved project's embedded vectors (and DEM) to an offline input directory for rebuild verification. |
 | `landnav fetch-arcgis <URL> <W> <S> <E> <N> <OUT>` | Fetch an ArcGIS FeatureServer/MapServer layer as GeoJSON for a bbox (negative coordinates accepted directly). |
+| `landnav census-grid <slug> [--data-dir DIR] [--cache-dir DIR]` | Prepare the optional U.S. Census Statistical Grid housing layer (`census_housing.geojson`) for an area. |
 
 The binary locates the repository root from `LANDNAV_REPO_ROOT` if set, otherwise by walking up from the current directory or executable path to find `areas/`, `tests/fixtures/`, and `Cargo.toml`, falling back to its build-time checkout path.
 
@@ -118,6 +121,7 @@ areas/<slug>.json
        │                      dem_wgs84.tif + dem_source.json
        │                      contours*.gpkg
        │                      os_*.json caches → *.geojson
+       │                      census_housing.geojson (optional, prep.census_grid)
        │
        ├─ declination (SVG + magick) ──► assets/declination/declination_<slug>.{svg,png}
        │
@@ -140,6 +144,7 @@ Key concepts:
 - **Center rule**: choose a whole-kilometre UTM centre, then offset +500 m east and +500 m north so grid lines cross the neatline instead of coinciding with it.
 - **Labels**: only layers listed in `labels` receive labels; `labels` keys must exist in `layers`, and a layer with no default label style needs a complete override.
 - **Empty layers**: remove any layer whose prep output has zero features from `layers`, `labels`, and `legend` overrides.
+- **Thematic layers**: `prep.census_grid: true` requires a `["Census Housing", "census_housing.geojson"]` entry in `layers`; place it below contours/roads/labels so the 75%-transparent cell fill does not cover land-nav line work. The layer carries `TOTAL_HOUSING`, `TOTAL_GROUP_QUARTERS`, `AREALAND`, `AREAWATER`, state fields and `HU_CLASS` (classes `0`, `1-10`, `11-50`, `51-150`, `151+`). See [`docs/CONFIG.md`](docs/CONFIG.md#optional-thematic-layers).
 - **Terrain credit**: write `"Terrain: {terrain}"` in `credit` and the build resolves `USGS 3DEP`, `Copernicus GLO-30`, or `SRTM 30 m` from `dem_source.json`. Copernicus sheets also emit the required licence notice automatically.
 - **Images and artwork**: `declination.asset` is resolved from `assets/declination/` first, then `data/<area>/`. `declination` can regenerate SVG/PNG from the config's `decl`, `conv`, `gm`, and `year`.
 
@@ -152,7 +157,7 @@ cargo fmt --check
 ./target/release/landnav verify-pipeline --commands   # requires rustgis-cli
 ```
 
-The crate has unit tests for config/repo-root discovery, CLI argument parsing (including negative bboxes), DEM tile selection and sea-mode rules, tile snapping, float formatting, JSON/repr compatibility, SHA-1, OSM cache validation, and projection page math. `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice).
+The crate has unit tests for config/repo-root discovery, CLI argument parsing (including negative bboxes), DEM tile selection and sea-mode rules, tile snapping, float formatting, JSON/repr compatibility, SHA-1, OSM cache validation, projection page math, and Census grid region/class/ACLF/frame-overlap logic. `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice).
 
 ## Design notes
 
@@ -172,7 +177,7 @@ Known limitations:
 ## Licences and attribution
 
 - **Code**: MIT — see [`LICENSE`](LICENSE).
-- **Sample map data**: USGS 3DEP (public domain), Copernicus GLO-30 (Art. 6(b) notice in sheet collar; see the licence notice on the Monte Capanne sample), SRTM (NASA/USGS, public domain), © OpenStreetMap contributors (ODbL 1.0), and NOAA/BGS World Magnetic Model 2025 declination.
+- **Sample map data**: USGS 3DEP (public domain), Copernicus GLO-30 (Art. 6(b) notice in sheet collar; see the licence notice on the Monte Capanne sample), SRTM (NASA/USGS, public domain), © OpenStreetMap contributors (ODbL 1.0), NOAA/BGS World Magnetic Model 2025 declination, and — when the optional layer is enabled — U.S. Census Bureau 2026 Statistical Grid data (public domain; housing-unit address counts, not population).
 - **RustGIS / terrio**: see their respective licences and documentation.
 - Sample area configs and map thumbnails are public-data portfolio examples; replace the `brand` block and credit/attribution text for your own maps. You are responsible for complying with all source-data licences and for the accuracy/use of any map you publish.
 

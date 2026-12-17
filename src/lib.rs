@@ -9,6 +9,7 @@
 pub mod arcgis;
 pub mod build;
 pub mod cartography;
+pub mod census;
 pub mod config;
 pub mod declination;
 pub mod defaults;

@@ -108,6 +108,7 @@ Grid convergence (east positive) can be computed by projecting `(E,N)` and `(E,N
 - `dem_source.json` — source record for `auto`, `copernicus`, and URL-less `srtm` kinds
 - `contours*.gpkg` — intermediate and index contours (filenames taken from the `layers` entries)
 - `os_*.json` — raw OSM cache; `*.geojson` — vector layers consumed by `build`
+- `census_housing.geojson` — optional themed housing layer when `prep.census_grid` is true
 
 Fields:
 
@@ -124,6 +125,7 @@ Fields:
 | `prep.veg_tags` | Optional override of vegetation tag list (default `landuse=forest`, `natural=wood`, `landuse=grass`, `landuse=meadow`, `leisure=park`). |
 | `prep.sites` | Fetch `historic=archaeological_site` and `natural=cave_entrance` features. |
 | `prep.military_extra` | Extra tag-value substrings to filter like military features. |
+| `prep.census_grid` | Optional `true`/`false` flag (default false). Prepares the U.S. Census Bureau 2026 Statistical Grid housing layer; requires a `["Census Housing", "census_housing.geojson"]` entry in `layers`. |
 
 ### DEM sources
 
@@ -136,6 +138,30 @@ Fields:
 | `auto` or omitted | USGS 3DEP `current` tiles if bbox centre is in US, else Copernicus, then SRTM | per source |
 
 `fallback: false` makes the first source mandatory. `sea: "clamp"` sets values below 0 m and nodata to 0 m (default for Copernicus and SRTM-faced fallbacks; default keep for 3DEP and explicit legacy kinds). Use `sea: "keep"` for genuinely below-sea-level land. SRTM and Copernicus are surface models (canopy/roofs, not bare earth); state that in `vertical_note` and post copy where relevant.
+
+### Optional thematic layers
+
+Thematic layers are opt-in and coexist with the standard land-nav stack. The first is the **U.S. Census Bureau 2026 Statistical Grid** (1 km × 1 km equal-area Albers cells; housing-unit and group-quarters address counts, not population):
+
+```json
+"layers": [
+  ["Relief", "dem_wgs84.tif"],
+  ["Vegetation", "forest.geojson"],
+  ["Water", "water.geojson"],
+  ["Census Housing", "census_housing.geojson"],
+  ["Intermediate Contours", "contours10.gpkg"],
+  ...
+],
+"prep": {
+  "bbox": [-84.214, 33.74, -84.071, 33.875],
+  "census_grid": true,
+  ...
+}
+```
+
+Place the layer after `Water` and before contours/roads/labels so line work draws over the 75%-transparent fill; placing it last covers the land-nav detail. Run `landnav census-grid <slug>` to generate just this layer, or let `landnav prep <slug>` include it when the flag is true. The regional GeoPackage zip, extracted `.gpkg`, and ACLF text file are cached under `data/_cache/census_grid/` (override with `LANDNAV_CENSUS_CACHE` or `--cache-dir`). Prep picks `AK`, `AS`, `CONUS`, `GUCNMI`, `HIMOI` or `PRUSVI` from `prep.bbox`, applies the GeoPackage spatial-index filter to the bbox before joining/reprojecting, filters cells to the exact map frame, skips the trailing ACLF `TOTAL` summary row, and writes a WGS 84 GeoJSON with fields `GRID_ID`, `TOTAL_HOUSING`, `TOTAL_GROUP_QUARTERS`, `HU_CLASS`, `AREALAND`, `AREAWATER`, `STATEUSPS_LIST`, `STATEFP_LIST`, `CENTLAT`, `CENTLON`.
+
+Default style for the `Census Housing` layer is a graduated fill on `TOTAL_HOUSING` with manual breaks `0, 10, 50, 150` (`HU_CLASS`: `0`, `1-10`, `11-50`, `51-150`, `151+`), `Ember` ramp, transparency 75, and 0.08 pt brown outline. Override `style["Census Housing"]` or `legend` as needed; a five-class legend plus other layers can crowd the default 88 × 40 mm legend. Census grid data is public domain (U.S. Census Bureau); cells are not clipped to the coast or borders, and housing-unit address counts are not population counts. Cite the source in the sheet credit or post and keep the illustrative / not-for-navigation disclaimer.
 
 ## Layers and OSM derivations
 

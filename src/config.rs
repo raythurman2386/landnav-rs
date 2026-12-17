@@ -306,6 +306,24 @@ fn check_storefront(cfg: &Value, slug: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_prep(cfg: &Value, slug: &str, names: &[String]) -> Result<()> {
+    let Some(prep) = cfg.get("prep").and_then(Value::as_object) else {
+        bail!("{slug}: prep must be an object");
+    };
+    let Some(flag) = prep.get("census_grid") else {
+        return Ok(());
+    };
+    let Some(enabled) = flag.as_bool() else {
+        bail!("{slug}: prep.census_grid must be true or false");
+    };
+    if enabled && !names.iter().any(|n| n == "Census Housing") {
+        bail!(
+            "{slug}: prep.census_grid requires a [\"Census Housing\", \"census_housing.geojson\"] layer"
+        );
+    }
+    Ok(())
+}
+
 fn check_brand(cfg: &Value, slug: &str) -> Result<()> {
     let brand = cfg.get("brand").and_then(Value::as_object);
     let Some(brand) = brand else {
@@ -369,6 +387,7 @@ fn validate(cfg: &Value, slug: &str) -> Result<Value> {
     check_prototype(cfg, slug)?;
     check_sheet_profile(cfg, slug)?;
     check_storefront(cfg, slug)?;
+    check_prep(cfg, slug, &names)?;
     check_brand(cfg, slug)?;
     Ok(cfg.clone())
 }

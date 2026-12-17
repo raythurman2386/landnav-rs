@@ -78,6 +78,14 @@ enum Commands {
         n: f64,
         out: PathBuf,
     },
+    /// Prepare the optional U.S. Census Statistical Grid housing layer.
+    CensusGrid {
+        area: String,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -147,6 +155,13 @@ fn main() -> Result<()> {
             out,
         } => {
             landnav::arcgis::fetch_arcgis(&url, w, s, e, n, &out)?;
+        }
+        Commands::CensusGrid {
+            area,
+            data_dir,
+            cache_dir,
+        } => {
+            landnav::census::prepare_area(&area, data_dir.as_deref(), cache_dir.as_deref())?;
         }
     }
     Ok(())

@@ -123,6 +123,17 @@ pub fn style_defaults() -> Value {
             "layer.marker": {"shape": "star", "size": 3.0},
             "layer.color": {"color": "#B03A2E"},
         },
+        "Census Housing": {
+            "layer.symbology": {
+                "type": "graduated",
+                "field": "TOTAL_HOUSING",
+                "method": "manual",
+                "breaks": [0, 10, 50, 150],
+                "ramp": "Ember",
+            },
+            "layer.transparency": {"value": 75},
+            "layer.outline": {"color": "#7A4B22", "width": 0.08},
+        },
     })
 }
 
