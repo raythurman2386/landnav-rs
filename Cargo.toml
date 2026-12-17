@@ -1,0 +1,30 @@
+[package]
+name = "landnav"
+version = "0.1.0"
+edition = "2024"
+description = "Config-driven topographic land navigation map sheet pipeline in Rust"
+license = "MIT"
+repository = "https://github.com/raythurman2386/landnav-rs"
+readme = "README.md"
+
+[[bin]]
+name = "landnav"
+path = "src/main.rs"
+
+[lib]
+name = "landnav"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+flatgeobuf = { version = "=6.0.0", default-features = false }
+quick-xml = "0.38"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+terrio = "0.14.2"
+ureq = { version = "2", features = ["json", "gzip"] }

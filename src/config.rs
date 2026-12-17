@@ -1,0 +1,474 @@
+use crate::util::{py_repr, py_repr_strings, py_str, truthy};
+use anyhow::{Result, bail};
+use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+fn looks_like_repo_root(path: &Path) -> bool {
+    path.join("areas").is_dir()
+        && path.join("tests").join("fixtures").is_dir()
+        && path.join("Cargo.toml").is_file()
+}
+
+fn find_repo_root_upwards(start: &Path) -> Option<PathBuf> {
+    let dir = if start.is_file() {
+        start.parent()?
+    } else {
+        start
+    };
+    dir.ancestors()
+        .find(|candidate| looks_like_repo_root(candidate))
+        .map(Path::to_path_buf)
+}
+
+fn resolve_repo_root() -> PathBuf {
+    if let Some(root) = std::env::var_os("LANDNAV_REPO_ROOT").filter(|v| !v.is_empty()) {
+        return PathBuf::from(root);
+    }
+    if let Some(cwd) = std::env::current_dir().ok()
+        && let Some(root) = find_repo_root_upwards(&cwd)
+    {
+        return root;
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(root) = find_repo_root_upwards(&exe)
+    {
+        return root;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+pub fn repo_root() -> PathBuf {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(resolve_repo_root).clone()
+}
+
+pub fn assets_dir() -> PathBuf {
+    repo_root().join("assets")
+}
+
+pub fn declination_dir() -> PathBuf {
+    assets_dir().join("declination")
+}
+
+pub fn areas_dir() -> PathBuf {
+    repo_root().join("areas")
+}
+
+pub fn all_slugs() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(areas_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                p.file_stem().and_then(|s| s.to_str()).map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+pub fn deep_merge(base: Value, override_value: Value) -> Value {
+    match (base, override_value) {
+        (Value::Object(mut a), Value::Object(b)) => {
+            for (k, v) in b {
+                if let Some(existing) = a.get_mut(&k) {
+                    if existing.is_object() && v.is_object() {
+                        let old = std::mem::replace(existing, Value::Null);
+                        *existing = deep_merge(old, v);
+                    } else {
+                        *existing = v;
+                    }
+                } else {
+                    a.insert(k, v);
+                }
+            }
+            Value::Object(a)
+        }
+        (_, v) => v,
+    }
+}
+
+const REQUIRED: [&str; 15] = [
+    "name",
+    "layout",
+    "project",
+    "crs",
+    "zone",
+    "center",
+    "corner_labels",
+    "mgrs_square",
+    "title",
+    "subtitle",
+    "layers",
+    "relief",
+    "declination",
+    "credit",
+    "prep",
+];
+
+const SHEET_PROFILES: [&str; 2] = ["detail", "full"];
+const BRAND_MODES: [&str; 3] = ["public", "client", "none"];
+
+fn config_defaults() -> Value {
+    json!({
+        "page_color": "#FAF7EF",
+        "title_size": 17,
+        "title_color": "#1B1B1B",
+        "title_x": null,
+        "title_w": null,
+        "style_order": null,
+        "style": {},
+        "labels": {},
+        "legend": {},
+        "contour_note": null,
+        "vertical_note": null,
+        "adventure": null,
+        "variant": "landnav",
+        "basemap": null,
+        "brand": {"mode": "public"},
+        "storefront": {"public": false},
+        "prototype": false,
+        "sheet_profile": "detail",
+    })
+}
+
+fn is_number(v: &Value) -> bool {
+    matches!(v, Value::Number(_))
+}
+
+fn check_center<'a>(cfg: &'a Value, slug: &str) -> Result<&'a Map<String, Value>> {
+    let center = cfg.get("center").and_then(Value::as_object);
+    let Some(center) = center else {
+        bail!("{slug}: center needs e, n, lon, lat");
+    };
+    if !["e", "n", "lon", "lat"]
+        .iter()
+        .all(|k| center.contains_key(*k))
+    {
+        bail!("{slug}: center needs e, n, lon, lat");
+    }
+    if !["e", "n", "lon", "lat"]
+        .iter()
+        .all(|k| center.get(*k).map(is_number).unwrap_or(false))
+    {
+        bail!("{slug}: center e, n, lon and lat must be numbers");
+    }
+    Ok(center)
+}
+
+fn check_crs(cfg: &Value, slug: &str, center: &Map<String, Value>) -> Result<()> {
+    let zone_val = cfg.get("zone").cloned().unwrap_or(Value::Null);
+    let zone = zone_val.as_i64();
+    let Some(zone) = zone.filter(|z| (1..=60).contains(z)) else {
+        bail!(
+            "{slug}: zone {} must be an integer 1-60",
+            py_repr(&zone_val)
+        );
+    };
+    let lat = center.get("lat").and_then(Value::as_f64).unwrap_or(0.0);
+    let hemi = if lat < 0.0 { 327 } else { 326 };
+    let expected = format!("EPSG:{hemi}{zone:02}");
+    let crs = cfg.get("crs").cloned().unwrap_or(Value::Null);
+    if crs.as_str() != Some(expected.as_str()) {
+        bail!("{slug}: crs {} != {expected} for zone {zone}", py_str(&crs));
+    }
+    Ok(())
+}
+
+fn check_layers(cfg: &Value, slug: &str) -> Result<Vec<String>> {
+    let Some(layers) = cfg.get("layers").and_then(Value::as_array) else {
+        bail!("{slug}: layers must be [display name, filename] pairs");
+    };
+    let valid = !layers.is_empty()
+        && layers.iter().all(|pair| {
+            let Some(pair) = pair.as_array() else {
+                return false;
+            };
+            pair.len() == 2
+                && pair
+                    .iter()
+                    .all(|v| v.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
+        });
+    if !valid {
+        bail!("{slug}: layers must be [display name, filename] pairs");
+    }
+    let names: Vec<String> = layers
+        .iter()
+        .map(|pair| pair[0].as_str().unwrap_or("").to_string())
+        .collect();
+    let unique: HashSet<&str> = names.iter().map(String::as_str).collect();
+    if unique.len() != names.len() {
+        bail!("{slug}: layer names must be unique");
+    }
+    if names.first().map(String::as_str) != Some("Relief") {
+        bail!("{slug}: first layer must be Relief");
+    }
+    Ok(names)
+}
+
+fn check_look(cfg: &Value, slug: &str, names: &[String]) -> Result<()> {
+    let labels = cfg.get("labels");
+    let Some(labels) = labels.and_then(Value::as_object) else {
+        bail!("{slug}: labels must be an object");
+    };
+    let unknown: Vec<String> = labels
+        .keys()
+        .filter(|name| !names.iter().any(|n| n == *name))
+        .cloned()
+        .collect();
+    if !unknown.is_empty() {
+        bail!(
+            "{slug}: labels for layers not in the stack: {}",
+            py_repr_strings(&unknown)
+        );
+    }
+
+    let corners = cfg.get("corner_labels");
+    let Some(corners) = corners.and_then(Value::as_array) else {
+        bail!("{slug}: needs 4 corner labels (NW, NE, SW, SE)");
+    };
+    if corners.len() != 4 {
+        bail!("{slug}: needs 4 corner labels (NW, NE, SW, SE)");
+    }
+    if !corners
+        .iter()
+        .all(|text| text.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
+    {
+        bail!("{slug}: corner labels must be non-empty strings");
+    }
+
+    let scale = cfg.get("scale").cloned().unwrap_or_else(|| json!(50000));
+    if !is_number(&scale) || scale.as_f64().map(|x| x > 0.0) != Some(true) {
+        bail!(
+            "{slug}: scale {} must be a positive number",
+            py_repr(&scale)
+        );
+    }
+    Ok(())
+}
+
+fn check_declination(cfg: &Value, slug: &str) -> Result<()> {
+    let decl = cfg.get("declination").and_then(Value::as_object);
+    let Some(decl) = decl else {
+        bail!("{slug}: declination.asset is required");
+    };
+    if !decl.get("asset").map(truthy).unwrap_or(false) {
+        bail!("{slug}: declination.asset is required");
+    }
+    let ok_text = decl
+        .get("gm_text")
+        .and_then(Value::as_str)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !ok_text {
+        bail!("{slug}: declination.gm_text is required (the collar prints it verbatim)");
+    }
+    Ok(())
+}
+
+fn check_prototype(cfg: &Value, slug: &str) -> Result<()> {
+    if !matches!(cfg.get("prototype"), Some(Value::Bool(_))) {
+        bail!("{slug}: prototype must be true or false");
+    }
+    Ok(())
+}
+
+fn check_sheet_profile(cfg: &Value, slug: &str) -> Result<()> {
+    let profile = cfg.get("sheet_profile").cloned().unwrap_or(Value::Null);
+    let ok = profile
+        .as_str()
+        .map(|p| SHEET_PROFILES.contains(&p))
+        .unwrap_or(false);
+    if !ok {
+        bail!(
+            "{slug}: sheet_profile {} not one of ('detail', 'full')",
+            py_repr(&profile)
+        );
+    }
+    Ok(())
+}
+
+fn check_storefront(cfg: &Value, slug: &str) -> Result<()> {
+    let storefront = cfg.get("storefront").and_then(Value::as_object);
+    let Some(storefront) = storefront else {
+        bail!("{slug}: storefront must be an object with a public flag");
+    };
+    if !matches!(storefront.get("public"), Some(Value::Bool(_))) {
+        bail!("{slug}: storefront.public must be true or false");
+    }
+    Ok(())
+}
+
+fn check_brand(cfg: &Value, slug: &str) -> Result<()> {
+    let brand = cfg.get("brand").and_then(Value::as_object);
+    let Some(brand) = brand else {
+        bail!("{slug}: brand must be an object with a mode");
+    };
+    let mode = brand
+        .get("mode")
+        .cloned()
+        .unwrap_or_else(|| json!("public"));
+    let ok_mode = mode
+        .as_str()
+        .map(|m| BRAND_MODES.contains(&m))
+        .unwrap_or(false);
+    if !ok_mode {
+        bail!(
+            "{slug}: brand.mode {} not one of ('public', 'client', 'none')",
+            py_repr(&mode)
+        );
+    }
+    let text = brand.get("text").cloned().unwrap_or(Value::Null);
+    if !text.is_null() {
+        let ok_text = text.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false);
+        if !ok_text {
+            bail!("{slug}: brand.text must be a non-empty string when set");
+        }
+    }
+    if let Some(text) = text.as_str() {
+        let len = text.chars().count();
+        if len > 120 {
+            bail!(
+                "{slug}: brand.text is {len} chars; keep it under 120 so it fits the lower-right collar (about 106 mm)"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate(cfg: &Value, slug: &str) -> Result<Value> {
+    let Some(map) = cfg.as_object() else {
+        bail!(
+            "areas/{slug}.json missing keys: {}",
+            py_repr_strings(&REQUIRED.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        );
+    };
+    let missing: Vec<String> = REQUIRED
+        .iter()
+        .filter(|k| !map.contains_key(**k))
+        .map(|k| (*k).to_string())
+        .collect();
+    if !missing.is_empty() {
+        bail!(
+            "areas/{slug}.json missing keys: {}",
+            py_repr_strings(&missing)
+        );
+    }
+    let center = check_center(cfg, slug)?;
+    check_crs(cfg, slug, center)?;
+    let names = check_layers(cfg, slug)?;
+    check_look(cfg, slug, &names)?;
+    check_declination(cfg, slug)?;
+    check_prototype(cfg, slug)?;
+    check_sheet_profile(cfg, slug)?;
+    check_storefront(cfg, slug)?;
+    check_brand(cfg, slug)?;
+    Ok(cfg.clone())
+}
+
+fn area_raw(slug: &str, chain: &[String]) -> Result<Value> {
+    if chain.iter().any(|s| s == slug) {
+        let mut parts = chain.to_vec();
+        parts.push(slug.to_string());
+        bail!("extends cycle: {}", parts.join(" -> "));
+    }
+    let path = areas_dir().join(format!("{slug}.json"));
+    if !path.exists() {
+        bail!("No such file or directory: '{}'", path.display());
+    }
+    let text = std::fs::read_to_string(&path)?;
+    let parsed: Value = serde_json::from_str(&text)?;
+    let Some(mut raw) = parsed.as_object().cloned() else {
+        bail!("{slug}: area config must be a JSON object");
+    };
+    let extends = raw.remove("extends");
+    let mut result = Value::Object(raw);
+    if let Some(ext) = extends
+        && truthy(&ext)
+    {
+        let Some(ext_slug) = ext.as_str() else {
+            bail!("{slug}: extends must be a string");
+        };
+        let mut next_chain = chain.to_vec();
+        next_chain.push(slug.to_string());
+        let parent = area_raw(ext_slug, &next_chain)?;
+        result = deep_merge(parent, result);
+    }
+    Ok(result)
+}
+
+pub fn load(slug: &str) -> Result<Value> {
+    let raw = area_raw(slug, &[])?;
+    let mut cfg = deep_merge(config_defaults(), raw);
+    if let Some(map) = cfg.as_object_mut() {
+        map.insert("slug".to_string(), Value::String(slug.to_string()));
+    }
+    validate(&cfg, slug)
+}
+
+fn resolve_path(p: &Path) -> PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    let mut normalized = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+pub fn data_dir(cfg: &Value, override_dir: Option<&Path>) -> PathBuf {
+    if let Some(p) = override_dir {
+        return resolve_path(p);
+    }
+    let area = cfg
+        .get("data_area")
+        .and_then(Value::as_str)
+        .or_else(|| cfg.get("slug").and_then(Value::as_str))
+        .unwrap_or("");
+    repo_root().join("data").join(area)
+}
+
+pub fn asset_path(cfg: &Value, name: &str) -> PathBuf {
+    let candidates = [declination_dir(), data_dir(cfg, None)];
+    for base in candidates {
+        let p = base.join(name);
+        if p.exists() {
+            return p;
+        }
+    }
+    declination_dir().join(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_root_markers_resolve_from_manifest_and_file() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        assert!(looks_like_repo_root(&root));
+        assert_eq!(find_repo_root_upwards(&root), Some(root.clone()));
+        assert_eq!(find_repo_root_upwards(&root.join("Cargo.toml")), Some(root));
+    }
+}

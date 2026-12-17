@@ -1,0 +1,131 @@
+{
+ "name": "Kilauea Landnav",
+ "layout": "Kilauea Landnav",
+ "project": "kilauea_landnav.rgis",
+ "brand": {
+  "mode": "public"
+ },
+ "crs": "EPSG:32605",
+ "zone": 5,
+ "center": {
+  "e": 262500,
+  "n": 2148500,
+  "lon": -155.261765003,
+  "lat": 19.416750963
+ },
+ "corner_labels": [
+  "19°28′13.2″ N  155°18′36.4″ W",
+  "19°28′17.5″ N  155°12′53.7″ W",
+  "19°21′43.1″ N  155°18′30.9″ W",
+  "19°21′47.4″ N  155°12′48.4″ W"
+ ],
+ "mgrs_square": "5Q KB",
+ "title": "KILAUEA VOLCANO, HAWAII",
+ "subtitle": "HAWAII VOLCANOES NATIONAL PARK  •  1:50,000  •  20 m CONTOURS",
+ "layers": [
+  [
+   "Relief",
+   "dem_wgs84.tif"
+  ],
+  [
+   "Vegetation",
+   "forest.geojson"
+  ],
+  [
+   "Water",
+   "water.geojson"
+  ],
+  [
+   "Intermediate Contours",
+   "contours20.gpkg"
+  ],
+  [
+   "Index Contours",
+   "contours100.gpkg"
+  ],
+  [
+   "Trails",
+   "trails.geojson"
+  ],
+  [
+   "Local Roads",
+   "roads_local.geojson"
+  ],
+  [
+   "Main Roads",
+   "roads_major.geojson"
+  ],
+  [
+   "Buildings",
+   "buildings.geojson"
+  ],
+  [
+   "Places",
+   "places.geojson"
+  ],
+  [
+   "Peaks",
+   "peaks.geojson"
+  ]
+ ],
+ "relief": {
+  "shadow": 0.18,
+  "ambient": 0.5
+ },
+ "labels": {
+  "Index Contours": {
+   "size": 6.5,
+   "repeat": 900
+  },
+  "Main Roads": {
+   "size": 6.5
+  },
+  "Local Roads": {},
+  "Places": {
+   "size": 8
+  },
+  "Peaks": {}
+ },
+ "contour_note": "CONTOUR INTERVAL 20 METERS",
+ "utm_note": "WGS 84 / UTM 5N / 1 km GRID",
+ "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
+ "legend": {
+  "labels": {
+   "Peaks": "Spot elevation"
+  }
+ },
+ "declination": {
+  "asset": "declination_kilauea.png",
+  "gm_text": "G-M ANGLE 10.0° E  •  MAGNETIC NORTH 9.3° E OF TRUE",
+  "decl": 9.258,
+  "conv": -0.749439,
+  "gm": 10.0,
+  "year": 2026
+ },
+ "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
+ "prep": {
+  "bbox": [
+   -155.326,
+   19.349,
+   -155.198,
+   19.484
+  ],
+  "dem": {
+   "kind": "auto"
+  },
+  "units": "meters",
+  "interval": 20,
+  "index_levels": [
+   900,
+   1000,
+   1100,
+   1200,
+   1300,
+   1400,
+   1500
+  ],
+  "osm": "core_api",
+  "split_queries": true,
+  "military_extra": []
+ }
+}

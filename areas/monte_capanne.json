@@ -1,0 +1,155 @@
+{
+ "name": "Monte Capanne Landnav",
+ "layout": "Monte Capanne Landnav",
+ "project": "monte_capanne_landnav.rgis",
+ "brand": {
+  "mode": "public"
+ },
+ "crs": "EPSG:32632",
+ "zone": 32,
+ "center": {
+  "e": 594500,
+  "n": 4737500,
+  "lon": 10.155349432,
+  "lat": 42.78421587
+ },
+ "corner_labels": [
+  "42°50′19.8″ N  10°05′42.7″ E",
+  "42°50′15.4″ N  10°13′03.1″ E",
+  "42°43′50.9″ N  10°05′35.8″ E",
+  "42°43′46.4″ N  10°12′55.5″ E"
+ ],
+ "mgrs_square": "32T NN",
+ "title": "MONTE CAPANNE, ELBA, ITALY",
+ "subtitle": "MARCIANA AND THE WEST COAST  •  1:50,000  •  20 m CONTOURS",
+ "layers": [
+  [
+   "Relief",
+   "dem_wgs84.tif"
+  ],
+  [
+   "Vegetation",
+   "forest.geojson"
+  ],
+  [
+   "Water",
+   "water.geojson"
+  ],
+  [
+   "Intermediate Contours",
+   "contours20.gpkg"
+  ],
+  [
+   "Index Contours",
+   "contours100.gpkg"
+  ],
+  [
+   "Streams",
+   "streams.geojson"
+  ],
+  [
+   "Trails",
+   "trails.geojson"
+  ],
+  [
+   "Local Roads",
+   "roads_local.geojson"
+  ],
+  [
+   "Main Roads",
+   "roads_major.geojson"
+  ],
+  [
+   "Buildings",
+   "buildings.geojson"
+  ],
+  [
+   "Places",
+   "places.geojson"
+  ],
+  [
+   "Peaks",
+   "peaks.geojson"
+  ],
+  [
+   "Ancient Sites",
+   "sites.geojson"
+  ]
+ ],
+ "relief": {
+  "shadow": 0.18,
+  "ambient": 0.5
+ },
+ "labels": {
+  "Index Contours": {
+   "size": 6.5,
+   "repeat": 900
+  },
+  "Streams": {},
+  "Main Roads": {
+   "size": 6.5
+  },
+  "Local Roads": {},
+  "Places": {
+   "size": 8
+  },
+  "Peaks": {},
+  "Ancient Sites": {}
+ },
+ "contour_note": "CONTOUR INTERVAL 20 METERS",
+ "utm_note": "WGS 84 / UTM 32N / 1 km GRID",
+ "vertical_note": "VERTICAL: EGM2008 / COPERNICUS GLO-30 SURFACE MODEL",
+ "legend": {
+  "exclude": [
+   "Relief",
+   "Places",
+   "Ancient Sites"
+  ],
+  "labels": {
+   "Peaks": "Spot elevation"
+  }
+ },
+ "declination": {
+  "asset": "declination_monte_capanne.png",
+  "gm_text": "G-M ANGLE 3.0° E  •  MAGNETIC NORTH 3.8° E OF TRUE",
+  "decl": 3.753,
+  "conv": 0.7855,
+  "gm": 2.9675,
+  "year": 2026
+ },
+ "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
+ "basemap": {
+  "name": "blank"
+ },
+ "prep": {
+  "bbox": [
+   10.084,
+   42.722,
+   10.226,
+   42.846
+  ],
+  "dem": {
+   "kind": "copernicus",
+   "sea": "clamp"
+  },
+  "units": "meters",
+  "interval": 20,
+  "index_levels": [
+   100,
+   200,
+   300,
+   400,
+   500,
+   600,
+   700,
+   800,
+   900,
+   1000
+  ],
+  "osm": "core_api",
+  "split_queries": true,
+  "railway": false,
+  "sites": true,
+  "military_extra": []
+ }
+}

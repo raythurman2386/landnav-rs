@@ -1,0 +1,122 @@
+{
+ "name": "Stone Mountain Landnav",
+ "layout": "Stone Mountain Landnav",
+ "project": "stone_mountain_landnav.rgis",
+ "brand": {
+  "mode": "public"
+ },
+ "crs": "EPSG:32616",
+ "zone": 16,
+ "center": {
+  "e": 764500,
+  "n": 3744500,
+  "lon": -84.142708696,
+  "lat": 33.807646732
+ },
+ "corner_labels": [
+  "33°51′46.6″ N  84°11′41.6″ W",
+  "33°51′37.5″ N  84°05′12.9″ W",
+  "33°45′17.4″ N  84°11′54.3″ W",
+  "33°45′08.4″ N  84°05′26.1″ W"
+ ],
+ "mgrs_square": "16S GC",
+ "title": "STONE MOUNTAIN, GEORGIA",
+ "subtitle": "GRANITE DOME  •  1:50,000  •  10 m CONTOURS",
+ "layers": [
+  [
+   "Relief",
+   "dem_wgs84.tif"
+  ],
+  [
+   "Vegetation",
+   "forest.geojson"
+  ],
+  [
+   "Water",
+   "water.geojson"
+  ],
+  [
+   "Intermediate Contours",
+   "contours10.gpkg"
+  ],
+  [
+   "Index Contours",
+   "contours50.gpkg"
+  ],
+  [
+   "Streams",
+   "streams.geojson"
+  ],
+  [
+   "Main Roads",
+   "roads_major.geojson"
+  ],
+  [
+   "Places",
+   "places.geojson"
+  ],
+  [
+   "Peaks",
+   "peaks.geojson"
+  ]
+ ],
+ "relief": {
+  "shadow": 0.18,
+  "ambient": 0.5
+ },
+ "labels": {
+  "Index Contours": {
+   "size": 6.5,
+   "repeat": 900
+  },
+  "Streams": {},
+  "Main Roads": {
+   "size": 6.5
+  },
+  "Places": {
+   "size": 8
+  },
+  "Peaks": {}
+ },
+ "contour_note": "CONTOUR INTERVAL 10 METERS",
+ "utm_note": "WGS 84 / UTM 16N / 1 km GRID",
+ "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
+ "legend": {
+  "labels": {
+   "Peaks": "Spot elevation"
+  }
+ },
+ "declination": {
+  "asset": "declination_stone_mountain.png",
+  "gm_text": "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE",
+  "decl": -5.801,
+  "conv": 1.585238,
+  "gm": -7.4,
+  "year": 2026
+ },
+ "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
+ "prep": {
+  "bbox": [
+   -84.214,
+   33.74,
+   -84.071,
+   33.875
+  ],
+  "dem": {
+   "kind": "auto"
+  },
+  "units": "meters",
+  "interval": 10,
+  "index_levels": [
+   250,
+   300,
+   350,
+   400,
+   450,
+   500
+  ],
+  "osm": "core_api",
+  "split_queries": true,
+  "military_extra": []
+ }
+}

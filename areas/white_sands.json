@@ -1,0 +1,114 @@
+{
+ "name": "White Sands Landnav",
+ "layout": "White Sands Landnav",
+ "project": "white_sands_landnav.rgis",
+ "brand": {
+  "mode": "public"
+ },
+ "crs": "EPSG:32613",
+ "zone": 13,
+ "center": {
+  "e": 384500,
+  "n": 3628500,
+  "lon": -106.233431168,
+  "lat": 32.788376063
+ },
+ "corner_labels": [
+  "32°50′31.0″ N  106°17′15.3″ W",
+  "32°50′34.8″ N  106°10′50.7″ W",
+  "32°44′01.4″ N  106°17′09.7″ W",
+  "32°44′05.2″ N  106°10′45.6″ W"
+ ],
+ "mgrs_square": "13S CS",
+ "title": "WHITE SANDS NATIONAL PARK, NEW MEXICO",
+ "subtitle": "GYPSUM DUNES  •  1:50,000  •  5 m CONTOURS",
+ "layers": [
+  [
+   "Relief",
+   "dem_wgs84.tif"
+  ],
+  [
+   "Intermediate Contours",
+   "contours5.gpkg"
+  ],
+  [
+   "Index Contours",
+   "contours25.gpkg"
+  ],
+  [
+   "Trails",
+   "trails.geojson"
+  ],
+  [
+   "Local Roads",
+   "roads_local.geojson"
+  ],
+  [
+   "Main Roads",
+   "roads_major.geojson"
+  ],
+  [
+   "Buildings",
+   "buildings.geojson"
+  ],
+  [
+   "Places",
+   "places.geojson"
+  ]
+ ],
+ "relief": {
+  "shadow": 0.18,
+  "ambient": 0.5
+ },
+ "labels": {
+  "Index Contours": {
+   "size": 6.5,
+   "repeat": 900
+  },
+  "Main Roads": {
+   "size": 6.5
+  },
+  "Local Roads": {},
+  "Places": {
+   "size": 8
+  }
+ },
+ "contour_note": "CONTOUR INTERVAL 5 METERS",
+ "utm_note": "WGS 84 / UTM 13N / 1 km GRID",
+ "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
+ "legend": {
+  "exclude": [
+   "Relief",
+   "Places"
+  ]
+ },
+ "declination": {
+  "asset": "declination_white_sands.png",
+  "gm_text": "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 7.4° E OF TRUE",
+  "decl": 7.388,
+  "conv": -0.665671,
+  "gm": 8.1,
+  "year": 2026
+ },
+ "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
+ "prep": {
+  "bbox": [
+   -106.304,
+   32.72,
+   -106.163,
+   32.857
+  ],
+  "dem": {
+   "kind": "auto"
+  },
+  "units": "meters",
+  "interval": 5,
+  "index_levels": [
+   1200,
+   1225
+  ],
+  "osm": "core_api",
+  "split_queries": true,
+  "military_extra": []
+ }
+}

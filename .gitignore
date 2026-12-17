@@ -1,0 +1,6 @@
+/target/
+/data/
+/projects/
+/maps/
+*.aux.xml
+.DS_Store
