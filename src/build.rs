@@ -259,12 +259,16 @@ pub fn emit_project(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) {
             }
             c("labels.placement", placement);
         }
+        // RustGIS draws labels only where scale denominator <= min ("out
+        // beyond") and >= max ("in beyond"). min 70000 with no max keeps
+        // labels visible at 1:70,000 and more zoomed-in scales, including
+        // 1:50,000 and 1:24,000.
         c(
             "labels.scaleRange",
             obj(vec![
                 ("layer", s(layer)),
-                ("min", Value::from(0i64)),
-                ("max", Value::from(70000i64)),
+                ("min", Value::from(70000i64)),
+                ("max", Value::Null),
             ]),
         );
     }
