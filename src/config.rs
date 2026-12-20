@@ -1,5 +1,6 @@
+use crate::geodesy;
 use crate::util::{py_repr, py_repr_strings, py_str, truthy};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -173,11 +174,43 @@ fn check_crs(cfg: &Value, slug: &str, center: &Map<String, Value>) -> Result<()>
         );
     };
     let lat = center.get("lat").and_then(Value::as_f64).unwrap_or(0.0);
+    let lon = center.get("lon").and_then(Value::as_f64).unwrap_or(0.0);
+    let some_zone = geodesy::utm_zone(lon, lat).map_err(|e| anyhow::anyhow!("{slug}: {e}"))?;
+    let Some(actual_zone) = some_zone else {
+        bail!("{slug}: center {lat},{lon} is outside UTM coverage; use a supported CRS");
+    };
+    if actual_zone as i64 != zone {
+        bail!(
+            "{slug}: zone {zone} does not contain center lon {lon} (standard UTM zone {actual_zone})"
+        );
+    }
     let hemi = if lat < 0.0 { 327 } else { 326 };
     let expected = format!("EPSG:{hemi}{zone:02}");
     let crs = cfg.get("crs").cloned().unwrap_or(Value::Null);
     if crs.as_str() != Some(expected.as_str()) {
         bail!("{slug}: crs {} != {expected} for zone {zone}", py_str(&crs));
+    }
+
+    let east = center.get("e").and_then(Value::as_f64).unwrap_or(0.0);
+    let north = center.get("n").and_then(Value::as_f64).unwrap_or(0.0);
+    let (calc_e, calc_n) = geodesy::lonlat_to_projected(lon, lat, &expected)
+        .map_err(|e| anyhow::anyhow!("{slug}: {e}"))?;
+    if (calc_e - east).abs() > 1.0 || (calc_n - north).abs() > 1.0 {
+        bail!(
+            "{slug}: center e,n ({east}, {north}) does not match lon/lat ({lon}, {lat}) -> ({calc_e:.3}, {calc_n:.3}) in {expected}"
+        );
+    }
+
+    let mgrs = cfg
+        .get("mgrs_square")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .with_context(|| format!("{slug}: mgrs_square must be a non-empty string"))?;
+    let expected_mgrs =
+        geodesy::mgrs_square(lat, lon).map_err(|e| anyhow::anyhow!("{slug}: {e}"))?;
+    if geodesy::normalize_mgrs_square(mgrs) != expected_mgrs {
+        bail!("{slug}: mgrs_square {mgrs:?} does not match center ({expected_mgrs:?})");
     }
     Ok(())
 }
@@ -269,6 +302,75 @@ fn check_declination(cfg: &Value, slug: &str) -> Result<()> {
         .unwrap_or(false);
     if !ok_text {
         bail!("{slug}: declination.gm_text is required (the collar prints it verbatim)");
+    }
+
+    for key in ["year", "epoch"] {
+        if let Some(v) = decl.get(key)
+            && !is_number(v)
+        {
+            bail!(
+                "{slug}: declination.{key} must be a number, got {}",
+                py_repr(v)
+            );
+        }
+    }
+    let has_values = ["decl", "conv", "gm"]
+        .iter()
+        .any(|k| decl.get(*k).is_some_and(|v| !v.is_null()));
+    let epoch = crate::declination::config_epoch(&Value::Object(decl.clone()));
+    if !has_values && epoch.is_none() {
+        return Ok(()); // asset-only config referencing existing artwork
+    }
+    let Some(epoch) = epoch else {
+        bail!(
+            "{slug}: declination.year or declination.epoch is required to validate declination values"
+        );
+    };
+    let center = cfg
+        .get("center")
+        .and_then(Value::as_object)
+        .with_context(|| format!("{slug}: center missing"))?;
+    let num = |key: &str| -> Result<f64> {
+        center
+            .get(key)
+            .and_then(Value::as_f64)
+            .with_context(|| format!("{slug}: center.{key} must be a number"))
+    };
+    let crs = cfg
+        .get("crs")
+        .and_then(Value::as_str)
+        .with_context(|| format!("{slug}: crs missing"))?;
+    let derived =
+        crate::declination::derive(num("lon")?, num("lat")?, num("e")?, num("n")?, crs, epoch)
+            .map_err(|e| anyhow::anyhow!("{slug}: {e}"))?;
+
+    for (key, expected, tol) in [
+        ("decl", derived.decl, 0.005),
+        ("conv", derived.conv, 0.001),
+        ("gm", derived.decl - derived.conv, 0.051),
+    ] {
+        if let Some(v) = decl.get(key).filter(|v| !v.is_null()) {
+            let Some(got) = v.as_f64() else {
+                bail!(
+                    "{slug}: declination.{key} must be a number, got {}",
+                    py_repr(v)
+                );
+            };
+            if (got - expected).abs() > tol {
+                bail!(
+                    "{slug}: declination.{key} {got} != computed {expected:.6} (epoch {epoch}, WMM2025 + CRS convergence)"
+                );
+            }
+        }
+    }
+
+    let gm_text = decl.get("gm_text").and_then(Value::as_str).unwrap_or("");
+    let gm_str = crate::declination::one_decimal_with_dir(derived.gm);
+    let decl_str = crate::declination::one_decimal_with_dir(derived.decl);
+    if !gm_text.contains(&gm_str) || !gm_text.contains(&decl_str) {
+        bail!(
+            "{slug}: declination.gm_text {gm_text:?} does not show computed values {gm_str} / {decl_str} (epoch {epoch})"
+        );
     }
     Ok(())
 }
@@ -489,5 +591,29 @@ mod tests {
         assert!(looks_like_repo_root(&root));
         assert_eq!(find_repo_root_upwards(&root), Some(root.clone()));
         assert_eq!(find_repo_root_upwards(&root.join("Cargo.toml")), Some(root));
+    }
+
+    #[test]
+    fn shipped_configs_validate() {
+        for slug in all_slugs() {
+            load(&slug).unwrap_or_else(|e| panic!("{slug}: {e}"));
+        }
+    }
+
+    #[test]
+    fn validation_catches_bad_mgrs_and_collar_values() {
+        let mut cfg = load("white_sands").unwrap();
+        cfg["mgrs_square"] = json!("13S CT");
+        assert!(validate(&cfg, "white_sands").is_err());
+        let mut cfg = load("white_sands").unwrap();
+        cfg["declination"]["gm_text"] = json!("G-M ANGLE 9.9° E  •  MAGNETIC NORTH 7.5° E OF TRUE");
+        assert!(validate(&cfg, "white_sands").is_err());
+        let mut cfg = load("white_sands").unwrap();
+        cfg["declination"]["decl"] = json!(8.5);
+        assert!(validate(&cfg, "white_sands").is_err());
+        let mut cfg = load("white_sands").unwrap();
+        cfg["zone"] = json!(12);
+        cfg["crs"] = json!("EPSG:32612");
+        assert!(validate(&cfg, "white_sands").is_err());
     }
 }

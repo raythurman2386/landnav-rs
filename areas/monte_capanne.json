@@ -111,11 +111,12 @@
  },
  "declination": {
   "asset": "declination_monte_capanne.png",
-  "gm_text": "G-M ANGLE 3.0° E  •  MAGNETIC NORTH 3.8° E OF TRUE",
-  "decl": 3.753,
-  "conv": 0.7855,
-  "gm": 2.9675,
-  "year": 2026
+  "gm_text": "G-M ANGLE 2.9° E  •  MAGNETIC NORTH 3.7° E OF TRUE",
+  "decl": 3.656,
+  "conv": 0.782644,
+  "gm": 2.9,
+  "year": 2026,
+  "epoch": 2026.0
  },
  "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
  "basemap": {

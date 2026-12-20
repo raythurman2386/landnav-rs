@@ -9,6 +9,13 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use world_magnetic_model::GeomagneticField;
+use world_magnetic_model::time::Date;
+use world_magnetic_model::uom::si::angle::degree;
+use world_magnetic_model::uom::si::f32::{Angle, Length};
+use world_magnetic_model::uom::si::length::meter;
+
+use crate::geodesy;
 
 const INK: &str = "#1B1B1B";
 const GREY: &str = "#5A5A5A";
@@ -161,12 +168,6 @@ fn svg_for(decl: f64, conv: f64, gm: f64, year: &str) -> String {
     )
 }
 
-fn json_number(value: &Value, key: &str, slug: &str) -> Result<f64> {
-    value
-        .as_f64()
-        .with_context(|| format!("{slug}: declination.{key} must be a number"))
-}
-
 fn year_string(value: &Value, slug: &str) -> Result<String> {
     if let Some(i) = value.as_i64() {
         return Ok(i.to_string());
@@ -181,6 +182,103 @@ fn year_string(value: &Value, slug: &str) -> Result<String> {
         return Ok(f.to_string());
     }
     bail!("{slug}: declination.year must be a number")
+}
+
+/// Declination (east positive), grid convergence (east positive), and the
+/// derived G-M angle, all in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DerivedDeclination {
+    pub decl: f64,
+    pub conv: f64,
+    pub gm: f64,
+}
+
+fn date_for_epoch(epoch: f64) -> Result<Date> {
+    if !epoch.is_finite() {
+        bail!("declination epoch must be a finite decimal year");
+    }
+    let year = epoch.floor() as i32;
+    let days = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+        366.0
+    } else {
+        365.0
+    };
+    let ordinal = ((epoch - year as f64) * days).round() as i64 + 1;
+    let ordinal = ordinal.clamp(1, days as i64) as u16;
+    Date::from_ordinal_date(year, ordinal)
+        .map_err(|e| anyhow::anyhow!("WMM date {year} ordinal {ordinal}: {e}"))
+}
+
+/// WMM2025 magnetic declination (east positive) for a WGS 84 coordinate and
+/// decimal year epoch at the ellipsoid (height 0 m).
+pub fn wmm_declination(lat: f64, lon: f64, epoch: f64) -> Result<f64> {
+    let date = date_for_epoch(epoch)?;
+    let field = GeomagneticField::new(
+        Length::new::<meter>(0.0),
+        Angle::new::<degree>(lat as f32),
+        Angle::new::<degree>(lon as f32),
+        date,
+    )
+    .map_err(|e| anyhow::anyhow!("WMM2025 at {lat},{lon} epoch {epoch}: {e}"))?;
+    Ok(field.declination().get::<degree>() as f64)
+}
+
+/// Compute declination from WMM2025, convergence from the project CRS, and
+/// the G-M angle.
+pub fn derive(
+    lon: f64,
+    lat: f64,
+    east: f64,
+    north: f64,
+    crs: &str,
+    epoch: f64,
+) -> Result<DerivedDeclination> {
+    let decl = wmm_declination(lat, lon, epoch)?;
+    let conv = geodesy::grid_convergence_deg(east, north, crs)?;
+    Ok(DerivedDeclination {
+        decl,
+        conv,
+        gm: decl - conv,
+    })
+}
+
+/// Decimal epoch for a config's declination block: `epoch` if set, else `year`.
+pub fn config_epoch(decl: &Value) -> Option<f64> {
+    decl.get("epoch")
+        .or_else(|| decl.get("year"))
+        .and_then(Value::as_f64)
+}
+
+/// Derive values for a loaded area config.
+pub fn derive_for_config(cfg: &Value) -> Result<DerivedDeclination> {
+    let slug = cfg.get("slug").and_then(Value::as_str).unwrap_or("");
+    let center = cfg
+        .get("center")
+        .and_then(Value::as_object)
+        .with_context(|| format!("{slug}: center missing"))?;
+    let num = |key: &str| -> Result<f64> {
+        center
+            .get(key)
+            .and_then(Value::as_f64)
+            .with_context(|| format!("{slug}: center.{key} must be a number"))
+    };
+    let crs = cfg
+        .get("crs")
+        .and_then(Value::as_str)
+        .with_context(|| format!("{slug}: crs missing"))?;
+    let decl = cfg
+        .get("declination")
+        .with_context(|| format!("{slug}: missing declination"))?;
+    let epoch = config_epoch(decl)
+        .with_context(|| format!("{slug}: declination.epoch or declination.year is required"))?;
+    derive(num("lon")?, num("lat")?, num("e")?, num("n")?, crs, epoch)
+}
+
+/// Format an angle magnitude to one decimal plus E/W direction, as printed on
+/// the collar.
+pub fn one_decimal_with_dir(value: f64) -> String {
+    let dir = if value < 0.0 { 'W' } else { 'E' };
+    format!("{:.1}° {dir}", value.abs())
 }
 
 pub fn run(areas: &[String], out: Option<&Path>) -> Result<()> {
@@ -205,12 +303,12 @@ pub fn run(areas: &[String], out: Option<&Path>) -> Result<()> {
         let decl_data = cfg
             .get("declination")
             .with_context(|| format!("{slug}: missing declination"))?;
-        let has_all = ["decl", "conv", "gm", "year"]
-            .iter()
-            .all(|k| decl_data.get(*k).is_some());
-        if !has_all {
-            continue; // a config that only references existing artwork
-        }
+        let year = year_string(
+            decl_data
+                .get("year")
+                .with_context(|| format!("{slug}: missing declination.year"))?,
+            &slug,
+        )?;
         let asset = decl_data
             .get("asset")
             .and_then(Value::as_str)
@@ -218,10 +316,12 @@ pub fn run(areas: &[String], out: Option<&Path>) -> Result<()> {
         if !seen.insert(asset.to_string()) {
             continue; // e.g. the adventure variant shares Gobekli's diagram
         }
-        let decl = json_number(&decl_data["decl"], "decl", &slug)?;
-        let conv = json_number(&decl_data["conv"], "conv", &slug)?;
-        let gm = json_number(&decl_data["gm"], "gm", &slug)?;
-        let year = year_string(&decl_data["year"], &slug)?;
+        // Always derive from WMM2025 + the project CRS; config values are
+        // validated against these numbers, not trusted for the artwork.
+        let derived = derive_for_config(&cfg)?;
+        let decl = derived.decl;
+        let conv = derived.conv;
+        let gm = derived.gm;
         let body = svg_for(decl, conv, gm, &year);
         let stem = asset.strip_suffix(".png").unwrap_or(asset);
         let svg = out_dir.join(format!("{stem}.svg"));
@@ -243,4 +343,41 @@ pub fn run(areas: &[String], out: Option<&Path>) -> Result<()> {
         println!("{} -> {} ({} bytes)", svg.display(), png.display(), size);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wmm2025_matches_bgs_reference_values() {
+        // BGS WMM2025 API values at 2026.0 (rounded to 0.001 deg).
+        for (name, lat, lon, expected) in [
+            ("kilauea", 19.416750963, -155.261765003, 9.295),
+            ("monte_capanne", 42.78421587, 10.155349432, 3.656),
+            ("stone_mountain", 33.807646732, -84.142708696, -5.747),
+            ("white_sands", 32.788376063, -106.233431168, 7.460),
+        ] {
+            let got = wmm_declination(lat, lon, 2026.0).unwrap();
+            assert!(
+                (got - expected).abs() < 0.01,
+                "{name}: got {got}, BGS {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn decimal_epoch_maps_to_nearest_day() {
+        assert_eq!(date_for_epoch(2026.0).unwrap().year(), 2026);
+        assert_eq!(date_for_epoch(2026.0).unwrap().ordinal(), 1);
+        assert_eq!(date_for_epoch(2026.97).unwrap().year(), 2026);
+        assert_eq!(date_for_epoch(2026.97).unwrap().ordinal(), 355);
+        assert_eq!(date_for_epoch(2024.5).unwrap().ordinal(), 184);
+    }
+
+    #[test]
+    fn one_decimal_format() {
+        assert_eq!(one_decimal_with_dir(-7.332), "7.3° W");
+        assert_eq!(one_decimal_with_dir(8.126), "8.1° E");
+    }
 }

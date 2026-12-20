@@ -25,7 +25,9 @@ quick-xml = "0.38"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+mgrs-convert = "=0.1.0"
 sha2 = "0.10"
-terrio = "0.14.2"
+terrio = "0.15.0"
 ureq = { version = "2", features = ["json", "gzip"] }
+world_magnetic_model = "=1.2025.0"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }

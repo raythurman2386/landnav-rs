@@ -84,11 +84,12 @@
  },
  "declination": {
   "asset": "declination_white_sands.png",
-  "gm_text": "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 7.4° E OF TRUE",
-  "decl": 7.388,
+  "gm_text": "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 7.5° E OF TRUE",
+  "decl": 7.46,
   "conv": -0.665671,
   "gm": 8.1,
-  "year": 2026
+  "year": 2026,
+  "epoch": 2026.0
  },
  "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
  "prep": {

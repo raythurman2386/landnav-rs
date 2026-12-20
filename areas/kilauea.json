@@ -97,10 +97,11 @@
  "declination": {
   "asset": "declination_kilauea.png",
   "gm_text": "G-M ANGLE 10.0° E  •  MAGNETIC NORTH 9.3° E OF TRUE",
-  "decl": 9.258,
+  "decl": 9.295,
   "conv": -0.749439,
   "gm": 10.0,
-  "year": 2026
+  "year": 2026,
+  "epoch": 2026.0
  },
  "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
  "prep": {

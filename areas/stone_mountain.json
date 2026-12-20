@@ -88,11 +88,12 @@
  },
  "declination": {
   "asset": "declination_stone_mountain.png",
-  "gm_text": "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE",
-  "decl": -5.801,
+  "gm_text": "G-M ANGLE 7.3° W  •  MAGNETIC NORTH 5.7° W OF TRUE",
+  "decl": -5.747,
   "conv": 1.585238,
-  "gm": -7.4,
-  "year": 2026
+  "gm": -7.3,
+  "year": 2026,
+  "epoch": 2026.0
  },
  "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
  "prep": {

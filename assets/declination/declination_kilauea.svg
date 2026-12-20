@@ -8,12 +8,12 @@
   <line x1="380.0" y1="500.0" x2="376.1" y2="200.0" stroke="#1B1B1B" stroke-width="5"/>
   <text x="392.1" y="214.0" font-family="sans-serif" font-size="26" font-weight="bold" fill="#1B1B1B" text-anchor="start">GN</text>
   <!-- magnetic north: half-arrow prong rotated by the declination -->
-  <line x1="380.0" y1="500.0" x2="433.1" y2="174.3" stroke="#1B1B1B" stroke-width="5"/>
-  <polygon points="433.1,174.3 443.1,206.3 429.7,195.0" fill="#1B1B1B"/>
-  <text x="451.1" y="186.3" font-family="sans-serif" font-size="26" font-weight="bold" fill="#1B1B1B" text-anchor="start">MAG N</text>
+  <line x1="380.0" y1="500.0" x2="433.3" y2="174.3" stroke="#1B1B1B" stroke-width="5"/>
+  <polygon points="433.3,174.3 443.3,206.4 429.9,195.1" fill="#1B1B1B"/>
+  <text x="451.3" y="186.3" font-family="sans-serif" font-size="26" font-weight="bold" fill="#1B1B1B" text-anchor="start">MAG N</text>
   <!-- G-M arc -->
-  <path d="M 376.7 250.0 A 250 250 0 0 1 420.2 253.3" fill="none" stroke="#5A5A5A" stroke-width="2.5" stroke-dasharray="10 7"/>
-  <line x1="550" y1="318" x2="398.5" y2="250.7" stroke="#5A5A5A" stroke-width="1.6" stroke-dasharray="6 5"/>
+  <path d="M 376.7 250.0 A 250 250 0 0 1 420.4 253.3" fill="none" stroke="#5A5A5A" stroke-width="2.5" stroke-dasharray="10 7"/>
+  <line x1="550" y1="318" x2="398.6" y2="250.7" stroke="#5A5A5A" stroke-width="1.6" stroke-dasharray="6 5"/>
   <text x="730" y="306" font-family="sans-serif" font-size="25" fill="#1B1B1B" text-anchor="end">G-M 10.0° E</text>
   <text x="730" y="336" font-family="sans-serif" font-size="25" font-weight="bold" fill="#1B1B1B" text-anchor="end">180 MILS</text>
   <!-- convergence arc (true to grid) -->
