@@ -64,11 +64,20 @@ fn family(kind: &str) -> String {
     }
 }
 
-fn vertical_datum(fam: &str) -> &'static str {
+pub fn vertical_datum(fam: &str) -> &'static str {
     match fam {
         "usgs" => "NAVD88",
         "copernicus" => "EGM2008",
         "srtm" => "EGM96",
+        _ => "",
+    }
+}
+
+pub fn dem_resolution_label(family: &str) -> &'static str {
+    match family {
+        "usgs" => "10 m",
+        "copernicus" => "30 m",
+        "srtm" => "30 m",
         _ => "",
     }
 }
@@ -417,9 +426,26 @@ fn translate_projwin_with_metadata(
     write_geotiff(&ds, dest)
 }
 
-fn warp_nad83_to_wgs84(source: &Path, dest: &Path) -> Result<()> {
+/// Resampling for the horizontal NAD83 -> WGS 84 warp of a DEM. Bilinear is
+/// the default so elevation and derived contours are not quantised onto the
+/// shifted source grid; `prep.dem.resampling` overrides it (any terrio name).
+pub fn dem_resampling(dem: &Value) -> Result<Resampling> {
+    match dem.get("resampling") {
+        None | Some(Value::Null) => Ok(Resampling::Bilinear),
+        Some(Value::String(name)) => {
+            Resampling::parse(name).map_err(|e| anyhow!("prep.dem.resampling {name:?}: {e}"))
+        }
+        Some(other) => bail!(
+            "prep.dem.resampling must be a string or null, got {}",
+            py_repr(other)
+        ),
+    }
+}
+
+fn warp_nad83_to_wgs84(source: &Path, dest: &Path, resampling: Resampling) -> Result<()> {
     let opts = WarpOptions {
         dst_srs: Some(SpatialRef::from_epsg(4326)?),
+        resampling,
         ..Default::default()
     };
     let src_str = source.to_string_lossy().into_owned();
@@ -719,7 +745,12 @@ fn source_srtm(bbox: [f64; 4], data: &Path, out: &Path) -> Result<(Vec<String>, 
     Ok((used, missing))
 }
 
-fn source_usgs(bbox: [f64; 4], data: &Path, out: &Path) -> Result<(Vec<String>, Vec<String>)> {
+fn source_usgs(
+    bbox: [f64; 4],
+    data: &Path,
+    out: &Path,
+    resampling: Resampling,
+) -> Result<(Vec<String>, Vec<String>)> {
     let urls: Vec<String> = cells(bbox)
         .into_iter()
         .map(|(lat, lon)| usgs_url(lat, lon))
@@ -741,7 +772,7 @@ fn source_usgs(bbox: [f64; 4], data: &Path, out: &Path) -> Result<(Vec<String>, 
     let sources: Vec<String> = urls.iter().map(|u| format!("/vsicurl/{u}")).collect();
     let (band_meta, _, _) = write_vrt(&sources, &vrt, &MosaicOptions::default())?;
     translate_projwin_with_metadata(&vrt.to_string_lossy(), bbox, &nad, Some(&band_meta))?;
-    warp_nad83_to_wgs84(&nad, out)?;
+    warp_nad83_to_wgs84(&nad, out, resampling)?;
     Ok((urls, Vec::new()))
 }
 
@@ -750,11 +781,12 @@ fn source_dispatch(
     bbox: [f64; 4],
     data: &Path,
     out: &Path,
+    resampling: Resampling,
 ) -> Result<(Vec<String>, Vec<String>)> {
     match kind {
         "copernicus" => source_copernicus(bbox, data, out),
         "srtm_auto" => source_srtm(bbox, data, out),
-        "usgs_auto" => source_usgs(bbox, data, out),
+        "usgs_auto" => source_usgs(bbox, data, out, resampling),
         other => Err(anyhow!("unknown source: {other}")),
     }
 }
@@ -807,6 +839,7 @@ pub fn prepare_legacy_dem(dem: &Value, bbox: [f64; 4], data: &Path) -> Result<()
         }
     };
     let wgs = data.join("dem_wgs84.tif");
+    let resampling = dem_resampling(dem)?;
 
     match kind {
         "usgs_tiles" => {
@@ -827,7 +860,7 @@ pub fn prepare_legacy_dem(dem: &Value, bbox: [f64; 4], data: &Path) -> Result<()
             let (band_meta, _, _) = write_vrt(&sources, &vrt, &MosaicOptions::default())?;
             let nad = data.join("dem_nad83.tif");
             translate_projwin_with_metadata(&vrt.to_string_lossy(), bbox, &nad, Some(&band_meta))?;
-            warp_nad83_to_wgs84(&nad, &wgs)?;
+            warp_nad83_to_wgs84(&nad, &wgs, resampling)?;
         }
         "usgs_single" => {
             let url = dem
@@ -837,7 +870,7 @@ pub fn prepare_legacy_dem(dem: &Value, bbox: [f64; 4], data: &Path) -> Result<()
             let source = format!("/vsicurl/{url}");
             let nad = data.join("dem_nad83.tif");
             translate_projwin(&source, bbox, &nad)?;
-            warp_nad83_to_wgs84(&nad, &wgs)?;
+            warp_nad83_to_wgs84(&nad, &wgs, resampling)?;
         }
         "srtm" => {
             let url = dem
@@ -875,9 +908,10 @@ fn write_dem_source_json(path: &Path, record: &serde_json::Map<String, Value>) -
 pub fn prepare(dem: &Value, bbox: [f64; 4], data: &Path) -> Result<String> {
     let out = data.join("dem_wgs84.tif");
     let chain = candidates(dem, bbox)?;
+    let resampling = dem_resampling(dem)?;
     let mut errors: Vec<String> = Vec::new();
     for (i, kind) in chain.iter().enumerate() {
-        match source_dispatch(kind, bbox, data, &out) {
+        match source_dispatch(kind, bbox, data, &out, resampling) {
             Ok((tiles, gaps)) => {
                 let fam = family(kind);
                 let sea = sea_mode(dem, Some(&fam))?;
@@ -904,6 +938,10 @@ pub fn prepare(dem: &Value, bbox: [f64; 4], data: &Path) -> Result<String> {
                 record.insert(
                     "vertical_datum".to_string(),
                     Value::String(vertical_datum(&fam).to_string()),
+                );
+                record.insert(
+                    "resolution".to_string(),
+                    Value::String(dem_resolution_label(&fam).to_string()),
                 );
                 record.insert(
                     "fallback_from".to_string(),
@@ -1034,6 +1072,21 @@ mod tests {
         );
         assert!(planned_family(&json!({"kind": "bogus"}), us).is_err());
         assert!(candidates(&json!({"kind": "bogus"}), us).is_err());
+    }
+
+    #[test]
+    fn dem_resampling_defaults_to_bilinear() {
+        assert_eq!(dem_resampling(&json!({})).unwrap(), Resampling::Bilinear);
+        assert_eq!(
+            dem_resampling(&json!({"resampling": "cubic"})).unwrap(),
+            Resampling::Cubic
+        );
+        assert_eq!(
+            dem_resampling(&json!({"resampling": "nearest"})).unwrap(),
+            Resampling::Nearest
+        );
+        assert!(dem_resampling(&json!({"resampling": "bogus"})).is_err());
+        assert!(dem_resampling(&json!({"resampling": 3})).is_err());
     }
 
     #[test]

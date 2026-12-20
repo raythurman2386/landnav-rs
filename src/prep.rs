@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value};
 use terrio::RasterWriteOptions;
-use terrio::ops::contour::{ContourOptions, contour};
+use terrio::ops::contour::{ContourOptions, contour_lazy};
 use terrio::ops::translate::{Scale, TranslateOptions, translate};
 
 use crate::util::{py_json_dumps, py_str, truthy};
@@ -141,28 +141,50 @@ fn write_contours(cfg: &Value, contour_src: &Path, d: &Path) -> Result<()> {
         .get("interval")
         .and_then(Value::as_f64)
         .ok_or_else(|| anyhow!("prep.interval missing"))?;
-    let index_levels: Vec<f64> = p
-        .get("index_levels")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("prep.index_levels missing"))?
-        .iter()
-        .map(|v| {
-            v.as_f64()
-                .ok_or_else(|| anyhow!("prep.index_levels entries must be numbers"))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    if !(interval.is_finite() && interval > 0.0) {
+        bail!("prep.interval must be a positive number");
+    }
 
     let contour_src_str = contour_src
         .to_str()
         .ok_or_else(|| anyhow!("non-UTF-8 contour source path"))?;
-    let ds = terrio::open_raster(contour_src_str)?;
+    let index_levels: Vec<f64> = if let Some(levels) = p.get("index_levels") {
+        levels
+            .as_array()
+            .ok_or_else(|| anyhow!("prep.index_levels must be an array of numbers"))?
+            .iter()
+            .map(|v| {
+                v.as_f64()
+                    .ok_or_else(|| anyhow!("prep.index_levels entries must be numbers"))
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        let index_interval = match p.get("index_interval") {
+            Some(v) => v
+                .as_f64()
+                .ok_or_else(|| anyhow!("prep.index_interval must be a number"))?,
+            None => interval * 5.0,
+        };
+        let mut lazy = terrio::open_raster_lazy(contour_src_str)?;
+        let (min, max) = lazy
+            .approx_min_max(1)?
+            .ok_or_else(|| anyhow!("DEM has no valid elevation values for index contours"))?;
+        let levels = auto_index_levels(min, max, index_interval);
+        if levels.is_empty() {
+            bail!(
+                "no index contour levels between {min:.3} and {max:.3} at index_interval {index_interval}"
+            );
+        }
+        levels
+    };
 
+    let mut inter_lazy = terrio::open_raster_lazy(contour_src_str)?;
     let inter_path = d.join(inter_name);
     let inter_str = inter_path
         .to_str()
         .ok_or_else(|| anyhow!("non-UTF-8 contour output path"))?;
-    let inter_layer = contour(
-        &ds,
+    let inter_layer = contour_lazy(
+        &mut inter_lazy,
         &ContourOptions {
             interval: Some(interval),
             field_name: "ELEV".into(),
@@ -172,12 +194,13 @@ fn write_contours(cfg: &Value, contour_src: &Path, d: &Path) -> Result<()> {
     terrio::write_vector(&[inter_layer], inter_str, &Default::default())?;
     println!("terrio contour intermediate ... ok");
 
+    let mut index_lazy = terrio::open_raster_lazy(contour_src_str)?;
     let index_path = d.join(index_name);
     let index_str = index_path
         .to_str()
         .ok_or_else(|| anyhow!("non-UTF-8 contour output path"))?;
-    let index_layer = contour(
-        &ds,
+    let index_layer = contour_lazy(
+        &mut index_lazy,
         &ContourOptions {
             levels: index_levels,
             field_name: "ELEV".into(),
@@ -187,6 +210,19 @@ fn write_contours(cfg: &Value, contour_src: &Path, d: &Path) -> Result<()> {
     terrio::write_vector(&[index_layer], index_str, &Default::default())?;
     println!("terrio contour index ... ok");
     Ok(())
+}
+
+/// Index contour levels at multiples of `step` spanning `[min, max]`.
+fn auto_index_levels(min: f64, max: f64, step: f64) -> Vec<f64> {
+    if !(min.is_finite() && max.is_finite() && step.is_finite() && step > 0.0) || max < min {
+        return Vec::new();
+    }
+    let first = (min / step - 1e-9).ceil() as i64;
+    let last = (max / step + 1e-9).floor() as i64;
+    if last < first {
+        return Vec::new();
+    }
+    (first..=last).map(|k| k as f64 * step).collect()
 }
 
 // ------------------------------------------------------------------ Overpass
@@ -711,4 +747,174 @@ pub fn prep(slug: &str, data_override: Option<&Path>, skip_osm: bool) -> Result<
         census::prepare(&cfg, &d, None)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_index_levels;
+    use terrio::crs::SpatialRef;
+    use terrio::ops::Resampling;
+    use terrio::ops::contour::{ContourOptions, contour, contour_lazy};
+    use terrio::ops::create::{CreateOptions, create_raster};
+    use terrio::ops::warp::{WarpOptions, warp};
+    use terrio::raster::{DataType, RasterData};
+    use terrio::vector::{Coord, Geometry};
+
+    #[test]
+    fn auto_index_levels_covers_dem_range() {
+        assert_eq!(
+            auto_index_levels(237.0, 512.0, 50.0),
+            vec![250.0, 300.0, 350.0, 400.0, 450.0, 500.0]
+        );
+        assert_eq!(auto_index_levels(100.0, 100.0, 50.0), vec![100.0]);
+        assert!(auto_index_levels(101.0, 120.0, 50.0).is_empty());
+        assert!(auto_index_levels(0.0, 100.0, 0.0).is_empty());
+    }
+
+    fn synthetic_cone_dem() -> terrio::RasterDataset {
+        let cols = 48usize;
+        let rows = 48usize;
+        let bbox = [-106.26, 32.74, -106.20, 32.80];
+        let mut ds = create_raster(
+            None,
+            &CreateOptions {
+                size: Some((cols, rows)),
+                data_type: Some(DataType::F64),
+                crs: Some(SpatialRef::from_epsg(4326).unwrap()),
+                bbox: Some(bbox),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let lon_c = (bbox[0] + bbox[2]) / 2.0;
+        let lat_c = (bbox[1] + bbox[3]) / 2.0;
+        let m_per_deg_lat = 111_195.0;
+        let m_per_deg_lon = 111_195.0 * lat_c.to_radians().cos();
+        let radius_m = 1800.0;
+        if let RasterData::F64(values) = &mut ds.raster.data {
+            for row in 0..rows {
+                let lat = bbox[3] - (row as f64 + 0.5) * (bbox[3] - bbox[1]) / rows as f64;
+                for col in 0..cols {
+                    let lon = bbox[0] + (col as f64 + 0.5) * (bbox[2] - bbox[0]) / cols as f64;
+                    let dx = (lon - lon_c) * m_per_deg_lon;
+                    let dy = (lat - lat_c) * m_per_deg_lat;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    values[row * cols + col] = 1000.0 + 400.0 * (1.0 - d / radius_m).max(0.0);
+                }
+            }
+        }
+        ds
+    }
+
+    fn line_strings(layer: &terrio::vector::Layer) -> Vec<Vec<(f64, f64)>> {
+        let mut out = Vec::new();
+        for f in &layer.features {
+            match f.geometry.as_ref() {
+                Some(Geometry::LineString(coords)) => {
+                    out.push(coords.iter().map(|c: &Coord| (c.x, c.y)).collect());
+                }
+                Some(Geometry::MultiLineString(lines)) => {
+                    for line in lines {
+                        out.push(line.iter().map(|c| (c.x, c.y)).collect());
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+        let (px, py) = p;
+        let (ax, ay) = a;
+        let (bx, by) = b;
+        let dx = bx - ax;
+        let dy = by - ay;
+        let len2 = dx * dx + dy * dy;
+        if len2 == 0.0 {
+            return ((px - ax).powi(2) + (py - ay).powi(2)).sqrt();
+        }
+        let t = (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0);
+        let cx = ax + t * dx;
+        let cy = ay + t * dy;
+        ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+    }
+
+    fn max_distance_to_lines(points: &[(f64, f64)], lines: &[Vec<(f64, f64)>]) -> f64 {
+        let mut worst = 0.0f64;
+        for &p in points {
+            let mut best = f64::INFINITY;
+            for line in lines {
+                for seg in line.windows(2) {
+                    best = best.min(segment_distance(p, seg[0], seg[1]));
+                }
+            }
+            worst = worst.max(best);
+        }
+        worst
+    }
+
+    #[test]
+    fn contour_lazy_matches_contour_and_projected_geometry_is_close() {
+        let ds = synthetic_cone_dem();
+        let levels = vec![1050.0, 1100.0, 1150.0, 1200.0, 1250.0];
+        let opts = ContourOptions {
+            levels: levels.clone(),
+            field_name: "ELEV".into(),
+            ..Default::default()
+        };
+        let direct = contour(&ds, &opts).unwrap();
+        assert!(!direct.features.is_empty());
+
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-contour-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dem.tif");
+        terrio::write_raster_dataset(&ds, path.to_str().unwrap(), &Default::default()).unwrap();
+        let mut lazy = terrio::open_raster_lazy(path.to_str().unwrap()).unwrap();
+        let (min, max) = lazy.approx_min_max(1).unwrap().unwrap();
+        assert!(
+            min >= 999.0 && max <= 1401.0 && max - min > 200.0,
+            "approx range {min}..{max}"
+        );
+        let lazy_layer = contour_lazy(&mut lazy, &opts).unwrap();
+        assert_eq!(lazy_layer.features.len(), direct.features.len());
+
+        // Contour the same terrain in the projected CRS and compare to the
+        // geographic contours reprojected to that CRS.
+        let utm = SpatialRef::from_epsg(32613).unwrap();
+        let warped = warp(
+            &[&ds],
+            &WarpOptions {
+                src_srs: Some(SpatialRef::from_epsg(4326).unwrap()),
+                dst_srs: Some(utm.clone()),
+                resampling: Resampling::Bilinear,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let projected = contour(&warped, &opts).unwrap();
+        let geo_in_utm = terrio::vector::reproject_layer(&direct, &utm).unwrap();
+        let a_lines = line_strings(&geo_in_utm);
+        let b_lines = line_strings(&projected);
+        let a: Vec<_> = a_lines.iter().flatten().copied().collect();
+        let b: Vec<_> = b_lines.iter().flatten().copied().collect();
+        assert!(!a.is_empty() && !b.is_empty());
+        let a_to_b = max_distance_to_lines(&a, &b_lines);
+        let b_to_a = max_distance_to_lines(&b, &a_lines);
+        let max_distance = a_to_b.max(b_to_a);
+        // The geographic-contour and projected-contour geometries should
+        // trace the same terrain well inside a single ~116 m DEM cell.
+        assert!(
+            max_distance < 25.0,
+            "max geographic-vs-projected contour offset {max_distance:.2} m (a->b {a_to_b:.2}, b->a {b_to_a:.2})"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

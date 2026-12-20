@@ -14,6 +14,7 @@ pub mod config;
 pub mod declination;
 pub mod defaults;
 pub mod dem;
+pub mod geodesy;
 pub mod materialize;
 pub mod osm;
 pub mod prep;

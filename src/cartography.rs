@@ -1,7 +1,8 @@
 //! Shared cartographic surround helpers for 1:50,000 land navigation sheets.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde_json::{Map, Value};
-use std::process::Command;
+
+use crate::geodesy;
 
 pub const FRAME_X: f64 = 20.0;
 pub const FRAME_Y: f64 = 22.0;
@@ -110,64 +111,20 @@ pub fn page_from_utm(
     )
 }
 
-fn convert(cmd: &str) -> Result<Value> {
-    let out = Command::new("rustgis-cli")
-        .arg("run")
-        .arg("--cmd")
-        .arg(cmd)
-        .output()
-        .map_err(|e| anyhow::anyhow!("convertPosition failed: {}", e))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        bail!("convertPosition failed: {}", stderr.trim());
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str::<Value>(&stdout)
-        .map_err(|e| anyhow::anyhow!("convertPosition failed: {}", e))
-}
-
 /// Inverse projection of a project-CRS point to longitude/latitude.
 pub fn lonlat_at(east: PyNum, north: PyNum, crs: &str) -> Result<(PyNum, PyNum)> {
-    let cmd = format!(
-        "map.convertPosition={{\"x\":{},\"y\":{},\"crs\":\"{}\"}}",
-        east.py_str(),
-        north.py_str(),
-        crs
-    );
-    let r = convert(&cmd)?;
-    let lon = r
-        .get("lon")
-        .map(PyNum::from_value)
-        .ok_or_else(|| anyhow::anyhow!("convertPosition response missing lon"))?;
-    let lat = r
-        .get("lat")
-        .map(PyNum::from_value)
-        .ok_or_else(|| anyhow::anyhow!("convertPosition response missing lat"))?;
-    Ok((lon, lat))
+    let (lon, lat) = geodesy::projected_to_lonlat(east.as_f64(), north.as_f64(), crs)?;
+    Ok((PyNum::Float(lon), PyNum::Float(lat)))
 }
 
-pub fn east_at(lon: PyNum, lat: PyNum) -> Result<PyNum> {
-    let cmd = format!(
-        "map.convertPosition={{\"lon\":{},\"lat\":{}}}",
-        lon.py_str(),
-        lat.py_str()
-    );
-    let r = convert(&cmd)?;
-    r.get("easting")
-        .map(PyNum::from_value)
-        .ok_or_else(|| anyhow::anyhow!("convertPosition response missing easting"))
+pub fn east_at(lon: PyNum, lat: PyNum, crs: &str) -> Result<PyNum> {
+    let (east, _) = geodesy::lonlat_to_projected(lon.as_f64(), lat.as_f64(), crs)?;
+    Ok(PyNum::Float(east))
 }
 
-pub fn north_at(lon: PyNum, lat: PyNum) -> Result<PyNum> {
-    let cmd = format!(
-        "map.convertPosition={{\"lon\":{},\"lat\":{}}}",
-        lon.py_str(),
-        lat.py_str()
-    );
-    let r = convert(&cmd)?;
-    r.get("northing")
-        .map(PyNum::from_value)
-        .ok_or_else(|| anyhow::anyhow!("convertPosition response missing northing"))
+pub fn north_at(lon: PyNum, lat: PyNum, crs: &str) -> Result<PyNum> {
+    let (_, north) = geodesy::lonlat_to_projected(lon.as_f64(), lat.as_f64(), crs)?;
+    Ok(PyNum::Float(north))
 }
 
 /// White under-print then black print: a crude but effective white halo.
@@ -298,8 +255,8 @@ pub fn add_graticule_ticks(
     let k_end = (lon_right.as_f64() * 60.0).ceil() as i64;
     while k <= k_end {
         let lon_min = PyNum::Float(k as f64 / 60.0);
-        let top_e = east_at(lon_min, lat_top)?;
-        let bottom_e = east_at(lon_min, lat_bottom)?;
+        let top_e = east_at(lon_min, lat_top, crs)?;
+        let bottom_e = east_at(lon_min, lat_bottom, crs)?;
         let top_x = tick_x(top_e);
         let bottom_x = tick_x(bottom_e);
         let ticks = [(top_x, fy), (bottom_x, fy + fh - 1.8)];
@@ -325,8 +282,8 @@ pub fn add_graticule_ticks(
     let k_end = (lat_top.as_f64() * 60.0).ceil() as i64;
     while k <= k_end {
         let lat_min = PyNum::Float(k as f64 / 60.0);
-        let left_n = north_at(lon_left, lat_min)?;
-        let right_n = north_at(lon_right, lat_min)?;
+        let left_n = north_at(lon_left, lat_min, crs)?;
+        let right_n = north_at(lon_right, lat_min, crs)?;
         let left_y = tick_y(left_n);
         let right_y = tick_y(right_n);
         let ticks = [(fx, left_y), (fx + fw - 1.8, right_y)];

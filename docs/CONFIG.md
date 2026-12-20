@@ -38,7 +38,8 @@ Each map is defined by one file: `areas/<slug>.json`. No per-area code is needed
     "decl": 7.777,
     "conv": 0.199162,
     "gm": 7.6,
-    "year": 2026
+    "year": 2026,
+    "epoch": 2026.0
   },
   "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
   "prep": {
@@ -62,19 +63,19 @@ See `src/config.rs` for validation rules and defaults.
 |---|---|
 | `name`, `layout`, `project` | Display name, RustGIS layout name, and output `.rgis` filename. |
 | `sheet_profile` | `"detail"` (default; 240 × 320 mm page, 200 × 240 mm frame = 10 × 12 km at 1:50,000) or `"full"` (480 × 640 mm page, 440 × 560 mm frame = 22 × 28 km at 1:50,000). A full-profile config needs a matching larger `prep.bbox` and recomputed corners. |
-| `crs`, `zone` | UTM CRS (`EPSG:326xx` north / `EPSG:327xx` south) and numeric zone 1–60; they must match `center.lat`'s hemisphere. |
+| `crs`, `zone` | UTM CRS (`EPSG:326xx` north / `EPSG:327xx` south) and numeric zone 1–60. Validation checks hemisphere, standard UTM zone for `center.lon` (including Norway/Svalbard rules), and that `center.e/n` matches `center.lon/lat` within 1 m. |
 | `center` | `{e, n, lon, lat}` UTM and geographic coordinates of the frame centre. Use a whole-kilometre E/N plus **+500 m east and +500 m north**. |
 | `corner_labels` | Four DMS strings for NW, NE, SW, SE corners at `E ± 5000 m`, `N ± 6000 m` for detail (full profile uses its own frame). |
-| `mgrs_square` | MGRS zone/band + 100 km square letters, e.g. `13S CS`. |
+| `mgrs_square` | MGRS zone/band + 100 km square letters, e.g. `13S CS`. Validated against the center coordinate; the grid-reference box shows the center's actual 100 m MGRS reference. |
 | `title`, `subtitle` | Map collar heading and subtitle. |
 | `layers` | Ordered `[display name, filename]` pairs from bottom to top. First layer must be `Relief` (`dem_wgs84.tif`). Every layer must have data or be removed. |
 | `relief` | `shadow` and `ambient` for the Eisenlohr/shaded-relief symbology; transparency stays 100 (no hillshade on standard sheets). |
 | `style`, `style_order` | Optional per-layer overrides of the standard layer styles. |
 | `labels` | Ordered mapping of layer name to label settings (`Index Contours`, `Streams`, `Main Roads`, `Local Roads`, `Places`, `Peaks`, `Ancient Sites`, etc.). Only listed layers are labelled. |
 | `legend`, `page_color`, `title_size`, `title_color`, `title_x`, `title_w` | Optional collar/page overrides. |
-| `contour_note`, `utm_note`, `vertical_note` | Exact collar strings emitted on the sheet. |
+| `contour_note`, `utm_note`, `vertical_note` | Collar strings emitted on the sheet. `vertical_note` supports `{vertical_datum}`, `{terrain}`, `{terrain_upper}`, and `{dem_resolution}`; a literal note is validated against the packaged DEM source (including fallbacks) and must name the correct vertical datum and source. |
 | `brand` | `{"mode": "public" \| "client" \| "none", "text": "..."}`. Mode selects the standard imprint; `text` overrides it (≤120 chars); `none` is white-label. |
-| `declination` | `{asset, gm_text, decl, conv, gm, year}`. `decl` is magnetic declination (east positive), `conv` is grid convergence (east positive), `gm = decl - conv` rounded as desired. |
+| `declination` | `{asset, gm_text, decl, conv, gm, year, epoch}`. `epoch` is the decimal WMM year (defaults to `year`), `decl` is WMM2025 magnetic declination (east positive), `conv` is CRS grid convergence (east positive), and `gm = decl - conv`. Values are validated against WMM2025 + terrio-crs to 0.005°/0.001° and `gm_text` must show the computed one-decimal values. |
 | `credit` | Collar credit line. Use `"Terrain: {terrain}"` so the build fills the source actually packaged (`USGS 3DEP`, `Copernicus GLO-30`, `SRTM 30 m`). |
 | `basemap` | Optional RustGIS basemap params; `{"name": "blank"}` on coastal sheets to avoid a generalized world coastline. |
 | `data_area` | Optional existing `data/<slug>/` area to reuse inputs from. |
@@ -83,22 +84,19 @@ See `src/config.rs` for validation rules and defaults.
 
 ## Framing and declination
 
-Verify numbers with real tools; do not estimate:
+The pipeline now computes and validates these values locally; use the coordinates as the source of truth:
+
+- `center.lon/lat` and the project CRS determine the UTM zone, the MGRS square, the grid-reference example, and grid convergence (via `terrio-crs`).
+- `declination.epoch` (decimal year; defaults to `declination.year`) selects the WMM2025 evaluation date (`world_magnetic_model`), offline.
+- `landnav declination --area <slug>` derives `decl`, `conv` and `gm` from those values and renders SVG/PNG into `assets/declination/`; config validation fails if stored values or `gm_text` disagree.
+
+To cross-check against the NOAA/BGS service:
 
 ```bash
-# UTM zone, band, and MGRS square
-rustgis-cli run --cmd 'map.convertPosition={"lon":-106.23,"lat":32.79}'
-# Centre from a chosen UTM easting/northing
-rustgis-cli run --cmd 'map.convertPosition={"x":384500,"y":3628500,"crs":"EPSG:32613"}'
+curl -s 'https://geomag.bgs.ac.uk/web_service/GMModels/wmm/2025?latitude=32.788376063&longitude=-106.233431168&format=json&year=2026.0'
 ```
 
-Get declination from the NOAA/BGS WMM 2025 service:
-
-```bash
-curl -s 'https://geomag.bgs.ac.uk/web_service/GMModels/wmm/2025?latitude=32.788&longitude=-106.233&format=json'
-```
-
-Grid convergence (east positive) can be computed by projecting `(E,N)` and `(E,N+10000)` to lon/lat with `cs2cs` and taking the bearing of the second point from the first. Round `gm = decl - conv` for the collar line and set `gm_text` accordingly. `landnav declination --area <slug>` generates the SVG/PNG from these values into `assets/declination/`.
+Set `epoch: 2026.0` explicitly when the sheet is intended to represent the WMM 2026.0 epoch (or another decimal year such as `2026.5`); `year` is only the printed year label.
 
 ## Preparation (`prep`)
 
@@ -118,7 +116,8 @@ Fields:
 | `prep.dem` | DEM source config (see below). |
 | `prep.units` | `"meters"` or `"feet"`; feet scales the contour source before contouring. |
 | `prep.interval` | Intermediate contour interval in `prep.units`. |
-| `prep.index_levels` | Elevations (in `prep.units`) for heavier index contours. |
+| `prep.index_levels` | Optional explicit elevations (in `prep.units`) for heavier index contours. When omitted, levels are generated at `prep.index_interval` (default `5 × prep.interval`) across the DEM range. |
+| `prep.index_interval` | Optional spacing for auto-generated index levels (in `prep.units`); default `5 × prep.interval`. Ignored when `prep.index_levels` is present. |
 | `prep.osm` | `"core_api"` (recommended; tiled OSM API with retry/cache), `"overpass"`, or `"overpass+core_api"` fallback. |
 | `prep.split_queries` | Whether to split grouped Overpass tag queries. |
 | `prep.railway` | Include `railway` in line queries (default true). |
@@ -137,7 +136,7 @@ Fields:
 | `copernicus` | Copernicus GLO-30 COGs (optional SRTM fallback) | EGM2008 |
 | `auto` or omitted | USGS 3DEP `current` tiles if bbox centre is in US, else Copernicus, then SRTM | per source |
 
-`fallback: false` makes the first source mandatory. `sea: "clamp"` sets values below 0 m and nodata to 0 m (default for Copernicus and SRTM-faced fallbacks; default keep for 3DEP and explicit legacy kinds). Use `sea: "keep"` for genuinely below-sea-level land. SRTM and Copernicus are surface models (canopy/roofs, not bare earth); state that in `vertical_note` and post copy where relevant.
+`prep.dem.resampling` optionally overrides the horizontal NAD83 → WGS 84 warp kernel (any terrio resampling name: `nearest`, `bilinear`, `cubic`, `cubicspline`, `lanczos`, ...); the default is `bilinear` so the 3DEP DEM and derived contours are not quantised onto the shifted grid. `fallback: false` makes the first source mandatory. `sea: "clamp"` sets values below 0 m and nodata to 0 m (default for Copernicus and SRTM-faced fallbacks; default keep for 3DEP and explicit legacy kinds). Use `sea: "keep"` for genuinely below-sea-level land. SRTM and Copernicus are surface models (canopy/roofs, not bare earth); state that in `vertical_note` and post copy where relevant. `vertical_note` is validated against the actually packaged source (`dem_source.json`), so a fallback cannot leave a stale 3DEP/NAVD88 note on a Copernicus sheet.
 
 ### Optional thematic layers
 

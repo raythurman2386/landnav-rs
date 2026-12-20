@@ -521,6 +521,13 @@ pub fn audit(
             "",
         ));
     }
+    if let Some(note) = build::resolved_vertical_note(&cfg, &data)? {
+        results.push(check(
+            "vertical datum note",
+            all_text.contains(&note),
+            &note,
+        ));
+    }
 
     Ok(results.iter().all(|&x| x))
 }

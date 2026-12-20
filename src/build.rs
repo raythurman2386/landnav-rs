@@ -612,13 +612,11 @@ pub fn emit_layout(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) -> Result<()> {
         );
         c("layout.addElement", m);
     }
-    if let Some(note) = cfg.get("vertical_note")
-        && truthy(note)
-    {
+    if let Some(note) = resolved_vertical_note(cfg, d)? {
         let mut m = Kwargs::new();
         m.insert("layout".into(), lay_val.clone());
         m.insert("kind".into(), s("text"));
-        m.insert("text".into(), note.clone());
+        m.insert("text".into(), Value::String(note));
         merge_into(
             &mut m,
             &notes
@@ -691,11 +689,19 @@ pub fn emit_layout(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) -> Result<()> {
             ("color", s("#1B1B1B")),
         ]),
     );
-    let mgrs_text = field(cfg, "mgrs_square");
-    let mgrs_str = mgrs_text.as_str().unwrap_or("");
+    let mgrs_ref = crate::geodesy::mgrs_grid_reference(
+        cfg.get("center")
+            .and_then(|c| c.get("lat"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        cfg.get("center")
+            .and_then(|c| c.get("lon"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+    )?;
     let gzd_text = format!(
-        "100 000 m SQUARE ID / GZD\nEXAMPLE: READ RIGHT, THEN UP\n{} 123 456",
-        mgrs_str
+        "100 000 m SQUARE ID / GZD\nEXAMPLE: READ RIGHT, THEN UP\n{}",
+        mgrs_ref
     );
     c(
         "layout.addElement",
@@ -796,6 +802,75 @@ pub fn emit_layout(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) -> Result<()> {
         c("layout.addElement", m);
     }
     Ok(())
+}
+
+/// Resolve and validate the collar vertical note against the DEM actually
+/// packaged in `dem_source.json` (not the originally planned source).
+///
+/// Supports `{vertical_datum}`, `{terrain}`, `{terrain_upper}`, and
+/// `{dem_resolution}` tokens. A literal note must name the correct datum and
+/// source and must not name a different one (e.g. after a DEM fallback).
+pub fn resolved_vertical_note(cfg: &Value, d: &Path) -> Result<Option<String>> {
+    let Some(note) = cfg.get("vertical_note").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if note.trim().is_empty() {
+        return Ok(None);
+    }
+    let fam = dem::terrain_family(cfg, d)?;
+    let datum = dem::vertical_datum(&fam);
+    let terrain = dem::terrain_credit(&fam);
+    let res = dem::dem_resolution_label(&fam);
+    let resolved = note
+        .replace("{vertical_datum}", datum)
+        .replace("{terrain}", terrain)
+        .replace("{terrain_upper}", &terrain.to_uppercase())
+        .replace("{dem_resolution}", res);
+    let upper = resolved.to_uppercase();
+    let slug = cfg.get("slug").and_then(Value::as_str).unwrap_or("");
+
+    if !upper.contains(datum) {
+        bail!(
+            "{slug}: vertical_note {resolved:?} must name the packaged DEM datum {datum} (family {fam})"
+        );
+    }
+    let datum_markers = [
+        ("NAVD88", "usgs"),
+        ("EGM2008", "copernicus"),
+        ("EGM96", "srtm"),
+    ];
+    for (marker, marker_fam) in datum_markers {
+        if upper.contains(marker) && marker_fam != fam {
+            bail!(
+                "{slug}: vertical_note {resolved:?} names datum {marker} but packaged DEM is {fam} ({datum})"
+            );
+        }
+    }
+    let source_markers = [
+        ("3DEP", "usgs"),
+        ("GLO-30", "copernicus"),
+        ("COPERNICUS", "copernicus"),
+        ("SRTM", "srtm"),
+    ];
+    for (marker, marker_fam) in source_markers {
+        if upper.contains(marker) && marker_fam != fam {
+            bail!(
+                "{slug}: vertical_note {resolved:?} names source {marker} but packaged DEM is {fam} ({terrain})"
+            );
+        }
+    }
+    let source_ok = match fam.as_str() {
+        "usgs" => upper.contains("3DEP") || upper.contains("USGS 3DEP"),
+        "copernicus" => upper.contains("COPERNICUS") || upper.contains("GLO-30"),
+        "srtm" => upper.contains("SRTM"),
+        _ => true,
+    };
+    if !source_ok {
+        bail!(
+            "{slug}: vertical_note {resolved:?} must name the packaged DEM source {terrain} (family {fam})"
+        );
+    }
+    Ok(Some(resolved))
 }
 
 pub fn terrain_credit(cfg: &Value, d: &Path) -> Result<String> {
@@ -1138,5 +1213,54 @@ fn absolutize(p: &Path) -> PathBuf {
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_dem_dir(tag: &str, family: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("dem_source.json"),
+            serde_json::to_string(&json!({"family": family})).unwrap(),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn vertical_note_rejects_fallback_mismatch_and_tokens_resolve() {
+        let cfg = json!({
+            "slug": "test",
+            "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
+            "prep": {"bbox": [-106.233431168, 32.788376063, -106.1, 32.9], "dem": {"kind": "copernicus"}}
+        });
+        let dir = temp_dem_dir("vertical-a", "copernicus");
+        assert!(resolved_vertical_note(&cfg, &dir).is_err());
+        let token_cfg = json!({
+            "slug": "test",
+            "vertical_note": "VERTICAL: {vertical_datum} / {terrain} {dem_resolution} DEM",
+            "prep": {"bbox": [-106.233431168, 32.788376063, -106.1, 32.9], "dem": {"kind": "copernicus"}}
+        });
+        let out = resolved_vertical_note(&token_cfg, &dir).unwrap().unwrap();
+        assert_eq!(out, "VERTICAL: EGM2008 / Copernicus GLO-30 30 m DEM");
+        let good = json!({
+            "slug": "test",
+            "vertical_note": "VERTICAL: EGM2008 / COPERNICUS GLO-30 SURFACE MODEL",
+            "prep": {"bbox": [-106.233431168, 32.788376063, -106.1, 32.9], "dem": {"kind": "copernicus"}}
+        });
+        assert!(resolved_vertical_note(&good, &dir).unwrap().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
