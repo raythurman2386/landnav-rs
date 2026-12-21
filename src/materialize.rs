@@ -248,8 +248,15 @@ pub fn materialize(slug: &str, reference: &Path, target: &Path) -> Result<PathBu
         .get(&relief)
         .context("config layers[0] filename missing")?
         .clone();
-    let src = crate::config::data_dir(&cfg, None).join("dem_wgs84.tif");
-    let dem_target = target.join(&dem_name);
+    let src_dir = crate::config::data_dir(&cfg, None);
+    copy_dem_artifacts(&src_dir, &target, &dem_name)?;
+    println!("materialized into {}", target.display());
+    Ok(target)
+}
+
+fn copy_dem_artifacts(src_dir: &Path, target: &Path, dem_name: &str) -> Result<()> {
+    let src = src_dir.join("dem_wgs84.tif");
+    let dem_target = target.join(dem_name);
     if !src.exists() && !dem_target.exists() {
         bail!(
             "packaged DEM missing: {} (run prep_area.py first)",
@@ -265,6 +272,46 @@ pub fn materialize(slug: &str, reference: &Path, target: &Path) -> Result<PathBu
             )
         })?;
     }
-    println!("materialized into {}", target.display());
-    Ok(target)
+    let record = src_dir.join("dem_source.json");
+    if record.exists() {
+        let record_target = target.join("dem_source.json");
+        fs::copy(&record, &record_target).with_context(|| {
+            format!(
+                "failed to copy DEM source record {} to {}",
+                record.display(),
+                record_target.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn materialize_copies_the_dem_source_record() {
+        let base = std::env::temp_dir().join(format!(
+            "landnav-materialize-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = base.join("src");
+        let target = base.join("target");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(src.join("dem_wgs84.tif"), b"dem").unwrap();
+        fs::write(src.join("dem_source.json"), br#"{"family":"copernicus"}"#).unwrap();
+        copy_dem_artifacts(&src, &target, "dem_wgs84.tif").unwrap();
+        assert_eq!(
+            fs::read_to_string(target.join("dem_source.json")).unwrap(),
+            r#"{"family":"copernicus"}"#
+        );
+        assert!(target.join("dem_wgs84.tif").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

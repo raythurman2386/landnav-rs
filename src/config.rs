@@ -314,18 +314,11 @@ fn check_declination(cfg: &Value, slug: &str) -> Result<()> {
             );
         }
     }
-    let has_values = ["decl", "conv", "gm"]
-        .iter()
-        .any(|k| decl.get(*k).is_some_and(|v| !v.is_null()));
-    let epoch = crate::declination::config_epoch(&Value::Object(decl.clone()));
-    if !has_values && epoch.is_none() {
-        return Ok(()); // asset-only config referencing existing artwork
+    if !decl.get("year").is_some_and(is_number) {
+        bail!("{slug}: declination.year is required for validation and artwork generation");
     }
-    let Some(epoch) = epoch else {
-        bail!(
-            "{slug}: declination.year or declination.epoch is required to validate declination values"
-        );
-    };
+    let epoch = crate::declination::config_epoch(&Value::Object(decl.clone()))
+        .ok_or_else(|| anyhow::anyhow!("{slug}: declination.year is required"))?;
     let center = cfg
         .get("center")
         .and_then(Value::as_object)
@@ -615,5 +608,24 @@ mod tests {
         cfg["zone"] = json!(12);
         cfg["crs"] = json!("EPSG:32612");
         assert!(validate(&cfg, "white_sands").is_err());
+        let mut cfg = load("white_sands").unwrap();
+        cfg["mgrs_square"] = json!("13ÉS");
+        assert!(validate(&cfg, "white_sands").is_err());
+    }
+
+    #[test]
+    fn declination_requires_year() {
+        for strip_values in [false, true] {
+            let mut cfg = load("white_sands").unwrap();
+            let decl = cfg["declination"].as_object_mut().unwrap();
+            decl.remove("year");
+            if strip_values {
+                for key in ["decl", "conv", "gm", "epoch"] {
+                    decl.remove(key);
+                }
+            }
+            let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+            assert!(err.contains("declination.year"), "{err}");
+        }
     }
 }

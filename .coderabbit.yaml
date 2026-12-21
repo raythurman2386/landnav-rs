@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v3.json
+version: 3
+language: en-US
+inheritance: false
+
+reviews:
+  behavior:
+    profile: chill
+    path_filters:
+      - "!target/**"
+      - "!data/**"
+      - "!projects/**"
+      - "!maps/**"
+      - "!Cargo.lock"
+      - "!docs/images/**"
+      - "!assets/declination/*.png"
+      - "!assets/declination/*.svg"
+    status:
+      progress_updates: true
+      fail_on_error: false
+  auto_review:
+    enabled: true
+    drafts: false
+    incremental_review: true
+    pause_after_reviewed_commits: 5
+  output:
+    review_info: true
+    review_details: true
+    agent_fixes: true
+    summary:
+      placement: description
+    walkthrough:
+      collapse: false
+      review_status: true
+      changed_files_summary: true
+      related_issues: true
+      related_prs: true
+  tools:
+    clippy:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    gitleaks:
+      enabled: true
+    osvScanner:
+      enabled: true
+    semgrep:
+      enabled: true
+    markdownlint:
+      enabled: true
+    yamllint:
+      enabled: true
+fun:
+  tone_instructions: "Prioritize geospatial correctness, deterministic output, and Rust safety. Skip style nits already enforced by rustfmt and clippy."
+  art: false
+  in_progress_fortune: false

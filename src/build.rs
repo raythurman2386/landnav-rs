@@ -1023,6 +1023,13 @@ pub fn build(
 ) -> Result<Vec<String>> {
     let cfg = config::load(slug)?;
     let d = config::data_dir(&cfg, data);
+    let marker = d.join(crate::prep::PREP_INCOMPLETE_MARKER);
+    if marker.exists() {
+        bail!(
+            "{}: previous prep did not complete; re-run `landnav prep {slug}` before building",
+            marker.display()
+        );
+    }
     let out = match project {
         Some(p) => resolve_path(p),
         None => config::repo_root()
@@ -1261,6 +1268,25 @@ mod tests {
             "prep": {"bbox": [-106.233431168, 32.788376063, -106.1, 32.9], "dem": {"kind": "copernicus"}}
         });
         assert!(resolved_vertical_note(&good, &dir).unwrap().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn build_refuses_an_incomplete_prep_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-incomplete-prep-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::prep::PREP_INCOMPLETE_MARKER), b"failed").unwrap();
+        let err = build("white_sands", Some(&dir), None, None, true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("prep"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
