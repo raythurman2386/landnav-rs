@@ -166,10 +166,9 @@ fn write_contours(cfg: &Value, contour_src: &Path, d: &Path) -> Result<()> {
             None => interval * 5.0,
         };
         let mut lazy = terrio::open_raster_lazy(contour_src_str)?;
-        let (min, max) = lazy
-            .approx_min_max(1)?
+        let (min, max) = exact_min_max_band(&mut lazy, 1)?
             .ok_or_else(|| anyhow!("DEM has no valid elevation values for index contours"))?;
-        let levels = auto_index_levels(min, max, index_interval);
+        let levels = auto_index_levels(min, max, index_interval)?;
         if levels.is_empty() {
             bail!(
                 "no index contour levels between {min:.3} and {max:.3} at index_interval {index_interval}"
@@ -212,17 +211,82 @@ fn write_contours(cfg: &Value, contour_src: &Path, d: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Cap on auto-generated index levels. Matches terrio's contour level limit and
+/// rejects tiny `index_interval` values before allocating the level list.
+const MAX_AUTO_INDEX_LEVELS: usize = 100_000;
+
+/// Exact min/max of finite, non-nodata pixels in `band`, scanned in bounded
+/// windows so auto index levels cover the whole DEM rather than a sample.
+fn exact_min_max_band(lazy: &mut terrio::LazyRaster, band: usize) -> Result<Option<(f64, f64)>> {
+    let (width, height) = (lazy.width(), lazy.height());
+    if width == 0 || height == 0 {
+        return Ok(None);
+    }
+    let row_bytes = width
+        .saturating_mul(lazy.band_data_type(band).size_bytes())
+        .max(1);
+    let strip_rows = (8 << 20) / row_bytes;
+    let strip_rows = strip_rows.max(1);
+    let nodata = lazy.band_nodata(band);
+    let options = terrio::WindowOptions {
+        bands: vec![band],
+        ..Default::default()
+    };
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut found = false;
+    for y in (0..height).step_by(strip_rows) {
+        let rows = strip_rows.min(height - y);
+        let window = terrio::Window::new(0, y, width, rows);
+        let ds = lazy.read_window(window, &options)?;
+        for value in ds.raster.data.iter_f64() {
+            if !value.is_finite() {
+                continue;
+            }
+            if nodata.is_some_and(|nd| value == nd) {
+                continue;
+            }
+            min = min.min(value);
+            max = max.max(value);
+            found = true;
+        }
+    }
+    Ok(found.then_some((min, max)))
+}
+
 /// Index contour levels at multiples of `step` spanning `[min, max]`.
-fn auto_index_levels(min: f64, max: f64, step: f64) -> Vec<f64> {
+fn auto_index_levels(min: f64, max: f64, step: f64) -> Result<Vec<f64>> {
     if !(min.is_finite() && max.is_finite() && step.is_finite() && step > 0.0) || max < min {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let first = (min / step - 1e-9).ceil() as i64;
-    let last = (max / step + 1e-9).floor() as i64;
+    let first_f = (min / step - 1e-9).ceil();
+    let last_f = (max / step + 1e-9).floor();
+    if !first_f.is_finite() || !last_f.is_finite() || last_f < first_f {
+        return Ok(Vec::new());
+    }
+    let count = last_f - first_f + 1.0;
+    if !count.is_finite() || count > MAX_AUTO_INDEX_LEVELS as f64 {
+        bail!(
+            "automatic index contour levels would produce {} levels at index_interval {step}; \
+             limit is {MAX_AUTO_INDEX_LEVELS} (set prep.index_levels explicitly or use a larger prep.index_interval)",
+            if count.is_finite() {
+                format!("{count:.0}")
+            } else {
+                "too many".to_string()
+            }
+        );
+    }
+    if first_f < i64::MIN as f64 || last_f > i64::MAX as f64 {
+        bail!(
+            "automatic index contour levels for range {min}..{max} at index_interval {step} are out of supported range"
+        );
+    }
+    let first = first_f as i64;
+    let last = last_f as i64;
     if last < first {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    (first..=last).map(|k| k as f64 * step).collect()
+    Ok((first..=last).map(|k| k as f64 * step).collect())
 }
 
 // ------------------------------------------------------------------ Overpass
@@ -751,7 +815,7 @@ pub fn prep(slug: &str, data_override: Option<&Path>, skip_osm: bool) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::auto_index_levels;
+    use super::{auto_index_levels, exact_min_max_band};
     use terrio::crs::SpatialRef;
     use terrio::ops::Resampling;
     use terrio::ops::contour::{ContourOptions, contour, contour_lazy};
@@ -763,12 +827,50 @@ mod tests {
     #[test]
     fn auto_index_levels_covers_dem_range() {
         assert_eq!(
-            auto_index_levels(237.0, 512.0, 50.0),
+            auto_index_levels(237.0, 512.0, 50.0).unwrap(),
             vec![250.0, 300.0, 350.0, 400.0, 450.0, 500.0]
         );
-        assert_eq!(auto_index_levels(100.0, 100.0, 50.0), vec![100.0]);
-        assert!(auto_index_levels(101.0, 120.0, 50.0).is_empty());
-        assert!(auto_index_levels(0.0, 100.0, 0.0).is_empty());
+        assert_eq!(auto_index_levels(100.0, 100.0, 50.0).unwrap(), vec![100.0]);
+        assert!(auto_index_levels(101.0, 120.0, 50.0).unwrap().is_empty());
+        assert!(auto_index_levels(0.0, 100.0, 0.0).unwrap().is_empty());
+        let err = auto_index_levels(0.0, 1000.0, 0.000001)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("too many") || err.contains("limit"), "{err}");
+    }
+
+    #[test]
+    fn exact_min_max_scans_every_pixel_and_skips_nan() {
+        let mut ds = synthetic_cone_dem();
+        if let RasterData::F64(values) = &mut ds.raster.data {
+            values[0] = f64::NAN;
+        }
+        let expected = match &ds.raster.data {
+            RasterData::F64(values) => values
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                }),
+            _ => unreachable!(),
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-exact-minmax-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dem.tif");
+        terrio::write_raster_dataset(&ds, path.to_str().unwrap(), &Default::default()).unwrap();
+        let mut lazy = terrio::open_raster_lazy(path.to_str().unwrap()).unwrap();
+        let got = exact_min_max_band(&mut lazy, 1).unwrap().unwrap();
+        assert!((got.0 - expected.0).abs() < 1e-9, "{got:?} vs {expected:?}");
+        assert!((got.1 - expected.1).abs() < 1e-9, "{got:?} vs {expected:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn synthetic_cone_dem() -> terrio::RasterDataset {

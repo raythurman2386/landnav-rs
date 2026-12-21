@@ -124,9 +124,14 @@ pub fn normalize_mgrs_square(text: &str) -> String {
         .flat_map(char::to_uppercase)
         .collect();
     let compact = compact.strip_prefix('0').unwrap_or(&compact).to_string();
-    if compact.len() >= 4 {
-        let split = compact.len() - 2;
-        format!("{} {}", &compact[..split], &compact[split..])
+    let mut chars: Vec<char> = compact.chars().collect();
+    if chars.len() >= 4 {
+        let tail = chars.split_off(chars.len() - 2);
+        format!(
+            "{} {}",
+            chars.into_iter().collect::<String>(),
+            tail.into_iter().collect::<String>()
+        )
     } else {
         compact
     }
@@ -155,6 +160,9 @@ mod tests {
         assert_eq!(mgrs_square(42.78421587, 10.155349432).unwrap(), "32T NN");
         assert_eq!(mgrs_square(32.788376063, -106.233431168).unwrap(), "13S CS");
         assert_eq!(normalize_mgrs_square("5q kb"), "5Q KB");
+        assert_eq!(normalize_mgrs_square("13ÉS"), "13 ÉS");
+        assert_eq!(normalize_mgrs_square("éééé"), "ÉÉ ÉÉ");
+        assert_eq!(normalize_mgrs_square("é"), "É");
         let ref3 = mgrs_reference(32.788376063, -106.233431168, 3).unwrap();
         assert!(ref3.starts_with("13SCS"), "{ref3}");
         let human = mgrs_grid_reference(32.788376063, -106.233431168).unwrap();

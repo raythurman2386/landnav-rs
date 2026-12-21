@@ -213,6 +213,7 @@ pub fn audit(
         .get("raster")
         .and_then(|r| r.get("path"))
         .and_then(Value::as_str);
+    let data = project_data_dir(&cfg, path, dem_path);
     let (dem_detail, resolved_exists) = match dem_path.filter(|p| !p.is_empty()) {
         Some(p) => {
             let joined = path.parent().unwrap_or_else(|| Path::new("")).join(p);
@@ -513,7 +514,6 @@ pub fn audit(
         ));
     }
 
-    let data = config::data_dir(&cfg, None);
     if dem::terrain_family(&cfg, &data)? == "copernicus" {
         results.push(check(
             "Copernicus licence notice",
@@ -530,6 +530,20 @@ pub fn audit(
     }
 
     Ok(results.iter().all(|&x| x))
+}
+
+/// Directory holding the DEM metadata for a project. The packaged relief path
+/// is relative to the project file and points at the data directory `build`
+/// used, including a `--data-dir` override; fall back to the default directory
+/// when the project has no relief raster path.
+fn project_data_dir(cfg: &Value, project: &Path, dem_path: Option<&str>) -> PathBuf {
+    if let Some(p) = dem_path.filter(|p| !p.is_empty()) {
+        let joined = project.parent().unwrap_or_else(|| Path::new("")).join(p);
+        if let Some(dir) = joined.parent().filter(|d| !d.as_os_str().is_empty()) {
+            return config::data_dir(cfg, Some(dir));
+        }
+    }
+    config::data_dir(cfg, None)
 }
 
 fn cfg_str<'a>(cfg: &'a Value, key: &str) -> Option<&'a str> {
@@ -1017,4 +1031,32 @@ pub fn write_fixture(area: &str, out: Option<&Path>) -> Result<()> {
     };
     std::fs::write(&path, content)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn project_data_dir_follows_override_relief_path() {
+        let cfg = json!({"slug": "white_sands", "data_area": "white_sands"});
+        let base = std::env::temp_dir().join(format!(
+            "landnav-verify-data-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let override_dir = base.join("override");
+        let project = base.join("projects").join("sheet.rgis");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+        let got = project_data_dir(&cfg, &project, Some("../override/dem_wgs84.tif"));
+        assert_eq!(got, config::data_dir(&cfg, Some(&override_dir)));
+        let fallback = project_data_dir(&cfg, &project, None);
+        assert_eq!(fallback, config::data_dir(&cfg, None));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
