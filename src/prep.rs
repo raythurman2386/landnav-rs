@@ -793,10 +793,21 @@ fn vectorize(cfg: &Value, d: &Path) -> Result<()> {
 
 // ------------------------------------------------------------------ Entry point
 
+/// Marker left in a data directory while `prep` runs. If prep fails partway
+/// through, the marker stays so `build` refuses the mixed dataset until a
+/// subsequent prep succeeds.
+pub const PREP_INCOMPLETE_MARKER: &str = ".prep-incomplete";
+
 pub fn prep(slug: &str, data_override: Option<&Path>, skip_osm: bool) -> Result<()> {
     let cfg = config::load(slug)?;
     let d = config::data_dir(&cfg, data_override);
     std::fs::create_dir_all(&d).with_context(|| format!("creating {}", d.display()))?;
+    let marker = d.join(PREP_INCOMPLETE_MARKER);
+    std::fs::write(
+        &marker,
+        "prep did not complete; re-run `landnav prep` before building\n",
+    )
+    .with_context(|| format!("writing {}", marker.display()))?;
     prepare_dem(&cfg, &d)?;
     if !skip_osm {
         fetch_osm(&cfg, &d)?;
@@ -810,6 +821,7 @@ pub fn prep(slug: &str, data_override: Option<&Path>, skip_osm: bool) -> Result<
     {
         census::prepare(&cfg, &d, None)?;
     }
+    std::fs::remove_file(&marker).with_context(|| format!("removing {}", marker.display()))?;
     Ok(())
 }
 

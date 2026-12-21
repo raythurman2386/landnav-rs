@@ -170,6 +170,24 @@ pub fn sea_mode(dem: &Value, fam: Option<&str>) -> Result<String> {
     Ok("clamp".to_string())
 }
 
+/// Like [`terrain_family`], but for audits of non-legacy configs a missing
+/// `dem_source.json` is an error: the config plan is not evidence of the DEM
+/// actually packaged in the data directory.
+pub fn terrain_family_for_audit(cfg: &Value, data: &Path) -> Result<String> {
+    let record = data.join("dem_source.json");
+    let dem = cfg
+        .get("prep")
+        .and_then(|p| p.get("dem"))
+        .unwrap_or(&Value::Null);
+    if !record.exists() && !is_legacy(dem) {
+        bail!(
+            "{}: missing DEM source record (cannot verify the actual packaged DEM source)",
+            record.display()
+        );
+    }
+    terrain_family(cfg, data)
+}
+
 /// What the packaged DEM really is: dem_source.json, else the config plan.
 pub fn terrain_family(cfg: &Value, data: &Path) -> Result<String> {
     let f = data.join("dem_source.json");
@@ -1103,5 +1121,26 @@ mod tests {
         assert_eq!(e, 10.226250000000817);
         assert_eq!(s, 42.72180555555897);
         assert_eq!(n, 42.84625000000342);
+    }
+
+    #[test]
+    fn audit_requires_source_record_for_non_legacy_dem() {
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-dem-record-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bbox = json!([-106.26, 32.74, -106.20, 32.80]);
+        let auto = json!({"prep": {"bbox": bbox, "dem": {"kind": "auto"}}});
+        let legacy = json!({"prep": {"bbox": bbox, "dem": {"kind": "usgs_single"}}});
+        assert!(terrain_family_for_audit(&auto, &dir).is_err());
+        assert!(terrain_family_for_audit(&legacy, &dir).is_ok());
+        std::fs::write(dir.join("dem_source.json"), br#"{"family":"copernicus"}"#).unwrap();
+        assert_eq!(terrain_family_for_audit(&auto, &dir).unwrap(), "copernicus");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

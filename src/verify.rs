@@ -514,7 +514,7 @@ pub fn audit(
         ));
     }
 
-    if dem::terrain_family(&cfg, &data)? == "copernicus" {
+    if dem::terrain_family_for_audit(&cfg, &data)? == "copernicus" {
         results.push(check(
             "Copernicus licence notice",
             all_text.contains(defaults::COPERNICUS_NOTICE),
@@ -608,7 +608,7 @@ pub fn verify_sheets(areas: &[String]) -> Result<bool> {
 
     let mut results: Vec<bool> = Vec::with_capacity(rows.len());
     for row in &rows {
-        let ok = audit(
+        let ok = match audit(
             &row.name,
             &row.path,
             &row.layout,
@@ -616,7 +616,13 @@ pub fn verify_sheets(areas: &[String]) -> Result<bool> {
             &row.slug,
             row.dem_area.as_deref(),
             row.scale,
-        )?;
+        ) {
+            Ok(ok) => ok,
+            Err(exc) => {
+                println!("  FAIL  audit error: {exc}");
+                false
+            }
+        };
         results.push(ok);
     }
     let passed = results.iter().filter(|&&b| b).count();
