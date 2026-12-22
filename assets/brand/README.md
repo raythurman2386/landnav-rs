@@ -43,8 +43,9 @@ fonts.
 ## Notes
 
 - Keep clear space of at least one compass-tick band around the primary logo.
-- On dark backgrounds, use the full emblem (its paper band stays visible); do
-  not place the stacked paper-coloured wordmark directly on a busy map.
+- On dark backgrounds, use the full emblem (its paper seal band stays visible).
+  Do not drop the ink wordmark onto a dark field without its paper background;
+  use the banner lockup or place the primary logo on a paper-coloured panel.
 - The emblem’s north arrow points to grid north; the split arrow is the core
   mark, so it should not be rotated, recoloured, or split across the two halves.
 - The README banner is served from `assets/brand/landnav-banner.png`; the logo
