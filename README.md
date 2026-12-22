@@ -1,5 +1,7 @@
 # landnav-rs
 
+![LANDNAV MAPS — Army-style land navigation sheets built from public data](assets/brand/landnav-banner.png)
+
 A config-driven **Rust** pipeline for building topographic land-navigation map sheets from public geospatial data.
 
 It combines USGS 3DEP / Copernicus GLO-30 / SRTM terrain, OpenStreetMap vectors, contour generation, a 1 km MGRS grid, a collared map layout, and a prong declination diagram. One JSON file per area describes the sheet; the pipeline prepares the data, emits the cartography command stream, builds a portable project, and audits the result.
@@ -193,6 +195,7 @@ Known limitations:
 
 - **Code**: MIT — see [`LICENSE`](LICENSE).
 - **Sample map data**: USGS 3DEP (public domain), Copernicus GLO-30 (Art. 6(b) notice in sheet collar; see the licence notice on the Monte Capanne sample), SRTM (NASA/USGS, public domain), © OpenStreetMap contributors (ODbL 1.0), NOAA/BGS World Magnetic Model 2025 declination, and — when the optional layer is enabled — U.S. Census Bureau 2026 Statistical Grid data (public domain; housing-unit address counts, not population).
+- **Brand assets**: the shared LANDNAV MAPS logo, emblem mark, and banner live in [`assets/brand/`](assets/brand/README.md).
 - **RustGIS / terrio**: see their respective licences and documentation. `world_magnetic_model` (MIT OR Apache-2.0) supplies WMM2025 declination and `mgrs-convert` (MIT OR Apache-2.0) supplies MGRS squares/references locally.
 - Sample area configs and map thumbnails are public-data portfolio examples; replace the `brand` block and credit/attribution text for your own maps. You are responsible for complying with all source-data licences and for the accuracy/use of any map you publish.
 
