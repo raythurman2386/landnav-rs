@@ -137,77 +137,49 @@ pub fn style_defaults() -> Value {
     })
 }
 
-/// Defaults for one label layer (empty object when the layer has no defaults).
-pub fn label_defaults(layer: &str) -> Value {
-    match layer {
-        "Index Contours" => json!({
-            "field": "ELEV",
-            "size": 6.5,
-            "color": "#6B3A1E",
-            "placement": "parallel",
-            "repeat": 900,
-        }),
-        "Streams" => json!({
-            "field": "name",
-            "size": 6,
-            "color": "#2E6FA8",
-            "placement": "parallel",
-            "repeat": 500,
-        }),
-        "Main Roads" => json!({
-            "field": "name",
-            "size": 6.5,
-            "color": "#B03A2E",
-        }),
-        "Local Roads" => json!({
-            "field": "name",
-            "size": 6,
-            "color": "#222222",
-        }),
-        "Places" => json!({
-            "field": "name",
-            "size": 8,
-            "color": "#222222",
-            "bold": true,
-        }),
-        "Peaks" => json!({
-            "field": "ele",
-            "size": 7,
-            "color": "#222222",
-        }),
-        "Ancient Sites" => json!({
-            "field": "name",
-            "size": 8,
-            "color": "#8B0000",
-            "bold": true,
-        }),
-        "Walmart" => json!({
-            "field": "name",
-            "size": 7,
-            "color": "#B03A2E",
-            "bold": true,
-        }),
-        "Zoning" => json!({
-            "field": "ZONEDIST",
-            "size": 5,
-            "color": "#4B3B5C",
-        }),
-        "Parcels" => json!({
-            "field": "PARCEL",
-            "size": 4.5,
-            "color": "#444444",
-        }),
-        _ => json!({}),
-    }
+/// Shared label profiles loaded from `src/label_profiles.json` so defaults
+/// stay in one table. `"classic"` preserves the legacy label command stream;
+/// `"cartographic"` is the richer profile for new sheets.
+pub static LABEL_PROFILES: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("label_profiles.json"))
+        .expect("src/label_profiles.json must be valid JSON")
+});
+
+pub const LABEL_PROFILE_NAMES: [&str; 2] = ["classic", "cartographic"];
+
+/// Return the shared label profile named `name` (`classic` default).
+pub fn label_profile(name: &str) -> Value {
+    LABEL_PROFILES.get(name).cloned().unwrap_or_else(|| {
+        panic!("unknown label_profile {name:?}");
+    })
 }
 
-/// Halo styling fields added to every label style command.
+/// Defaults for one label layer in the named profile (empty object when the
+/// layer has no defaults).
+pub fn label_defaults_for(profile: &str, layer: &str) -> Value {
+    label_profile(profile)
+        .get("labels")
+        .and_then(|v| v.get(layer))
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Global halo defaults for the named label profile.
+pub fn label_halo_for(profile: &str) -> Value {
+    label_profile(profile)
+        .get("halo")
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Defaults for one label layer in the `classic` profile.
+pub fn label_defaults(layer: &str) -> Value {
+    label_defaults_for("classic", layer)
+}
+
+/// Global halo defaults for the `classic` profile.
 pub fn label_halo() -> Value {
-    json!({
-        "halo": true,
-        "haloColor": "#F7F3E8",
-        "haloWidth": 1,
-    })
+    label_halo_for("classic")
 }
 
 /// Detailed 240 x 320 mm crop-sheet geometry.
@@ -475,5 +447,31 @@ pub fn geometry_for(cfg: &Value) -> Value {
     {
         "full" => full_geometry(),
         _ => detail_geometry(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_label_profiles_are_loaded() {
+        assert_eq!(LABEL_PROFILE_NAMES, ["classic", "cartographic"]);
+        let classic = label_profile("classic");
+        assert_eq!(classic["halo"]["haloWidth"], json!(1));
+        assert_eq!(classic["labels"]["Places"]["size"], json!(8));
+        assert_eq!(classic["labels"]["Places"]["bold"], json!(true));
+        assert_eq!(label_defaults("Streams")["repeat"], json!(500));
+        assert_eq!(label_halo()["haloWidth"], json!(1));
+
+        let carto = label_profile("cartographic");
+        assert_eq!(carto["halo"]["haloWidth"], json!(0.9));
+        assert_eq!(carto["labels"]["Streams"]["italic"], json!(true));
+        assert_eq!(carto["labels"]["Water"]["italic"], json!(true));
+        assert_eq!(carto["labels"]["Main Roads"]["obstacleWeight"], json!(7));
+        assert_eq!(
+            carto["labels"]["Local Roads"]["removeDuplicates"],
+            json!(240)
+        );
     }
 }

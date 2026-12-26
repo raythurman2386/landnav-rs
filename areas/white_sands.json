@@ -60,18 +60,47 @@
   "shadow": 0.18,
   "ambient": 0.5
  },
+ "label_profile": "cartographic",
  "labels": {
-  "Index Contours": {
-   "size": 6.5,
-   "repeat": 900
-  },
-  "Main Roads": {
-   "size": 6.5
-  },
+  "Index Contours": {},
   "Local Roads": {},
-  "Places": {
-   "size": 8
-  }
+  "Main Roads": {},
+  "Places": {},
+  "Trails": {}
+ },
+ "label_classes": {
+  "Main Roads": [
+   {
+    "name": "Route shields",
+    "where": "ref IS NOT NULL AND ref <> '' AND ref NOT LIKE '%;%' AND length(ref) <= 10",
+    "field": "ref",
+    "size": 5.8,
+    "color": "#1B1B1B",
+    "halo": false,
+    "bold": true,
+    "background": {
+     "fill": "#FAF7EF",
+     "stroke": "#1B1B1B",
+     "strokeWidth": 0.45,
+     "padding": [
+      1.6,
+      0.8
+     ],
+     "radius": 1.5
+    },
+    "placement": "parallel",
+    "repeat": 360,
+    "lineOffset": 0,
+    "overrun": 12,
+    "weight": 9,
+    "clearance": 2,
+    "removeDuplicates": 300
+   },
+   {
+    "name": "Road names",
+    "where": "name IS NOT NULL AND name <> ''"
+   }
+  ]
  },
  "contour_note": "CONTOUR INTERVAL 5 METERS",
  "utm_note": "WGS 84 / UTM 13N / 1 km GRID",

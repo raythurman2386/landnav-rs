@@ -1,6 +1,7 @@
 use crate::geodesy;
 use crate::util::{py_repr, py_repr_strings, py_str, truthy};
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -127,6 +128,8 @@ fn config_defaults() -> Value {
         "style_order": null,
         "style": {},
         "labels": {},
+        "label_profile": "classic",
+        "label_classes": {},
         "legend": {},
         "contour_note": null,
         "vertical_note": null,
@@ -142,6 +145,49 @@ fn config_defaults() -> Value {
 
 fn is_number(v: &Value) -> bool {
     matches!(v, Value::Number(_))
+}
+
+fn is_valid_slug(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn check_slug_str(value: &str, field: &str) -> Result<()> {
+    if !is_valid_slug(value) {
+        bail!("invalid {field} {value:?}: must match ^[a-z0-9][a-z0-9_-]*$");
+    }
+    Ok(())
+}
+
+fn dms_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(\d+)°(\d+)′([\d.]+)″\s*([NSEW])").expect("valid DMS regex"))
+}
+
+fn parse_dms_latlon(text: &str) -> Option<(f64, f64)> {
+    let mut lat = None;
+    let mut lon = None;
+    for caps in dms_re().captures_iter(text) {
+        let deg: f64 = caps[1].parse().ok()?;
+        let min: f64 = caps[2].parse().ok()?;
+        let sec: f64 = caps[3].parse().ok()?;
+        let hemi = caps[4].chars().next()?;
+        let value = deg + min / 60.0 + sec / 3600.0;
+        match hemi {
+            'N' => lat = Some(value),
+            'S' => lat = Some(-value),
+            'E' => lon = Some(value),
+            'W' => lon = Some(-value),
+            _ => return None,
+        }
+    }
+    Some((lat?, lon?))
 }
 
 fn check_center<'a>(cfg: &'a Value, slug: &str) -> Result<&'a Map<String, Value>> {
@@ -263,6 +309,51 @@ fn check_look(cfg: &Value, slug: &str, names: &[String]) -> Result<()> {
         );
     }
 
+    let profile = cfg
+        .get("label_profile")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !crate::defaults::LABEL_PROFILE_NAMES.contains(&profile) {
+        bail!(
+            "{slug}: label_profile {} not one of {:?}",
+            py_repr(&cfg.get("label_profile").cloned().unwrap_or(Value::Null)),
+            crate::defaults::LABEL_PROFILE_NAMES
+        );
+    }
+    let Some(classes) = cfg.get("label_classes").and_then(Value::as_object) else {
+        bail!("{slug}: label_classes must be an object");
+    };
+    for (layer, items) in classes {
+        if !labels.contains_key(layer) {
+            bail!("{slug}: label_classes layer {layer:?} is not in labels");
+        }
+        let Some(items) = items.as_array().filter(|a| !a.is_empty()) else {
+            bail!("{slug}: label_classes[{layer:?}] must be a non-empty list");
+        };
+        for (i, item) in items.iter().enumerate() {
+            let Some(item) = item.as_object() else {
+                bail!("{slug}: label_classes[{layer:?}][{i}] must be an object");
+            };
+            let name_ok = item
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !name_ok {
+                bail!("{slug}: label_classes[{layer:?}][{i}].name is required");
+            }
+            if let Some(wherev) = item.get("where") {
+                let ok = wherev
+                    .as_str()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if !ok {
+                    bail!("{slug}: label_classes[{layer:?}][{i}].where must be a non-empty string");
+                }
+            }
+        }
+    }
+
     let corners = cfg.get("corner_labels");
     let Some(corners) = corners.and_then(Value::as_array) else {
         bail!("{slug}: needs 4 corner labels (NW, NE, SW, SE)");
@@ -283,6 +374,75 @@ fn check_look(cfg: &Value, slug: &str, names: &[String]) -> Result<()> {
             "{slug}: scale {} must be a positive number",
             py_repr(&scale)
         );
+    }
+    Ok(())
+}
+
+/// Verify the four collar DMS labels (NW, NE, SW, SE) against the frame
+/// corners projected from the center and CRS (within 0.3 arc-second).
+fn check_corner_labels(cfg: &Value, slug: &str) -> Result<()> {
+    let labels = cfg
+        .get("corner_labels")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let center = cfg
+        .get("center")
+        .and_then(Value::as_object)
+        .with_context(|| format!("{slug}: center missing"))?;
+    let num = |key: &str| -> Result<f64> {
+        center
+            .get(key)
+            .and_then(Value::as_f64)
+            .with_context(|| format!("{slug}: center.{key} must be a number"))
+    };
+    let ce = num("e")?;
+    let cn = num("n")?;
+    let crs = cfg
+        .get("crs")
+        .and_then(Value::as_str)
+        .with_context(|| format!("{slug}: crs missing"))?;
+    let geom = crate::defaults::geometry_for(cfg);
+    let frame = geom
+        .get("frame_geo")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let (fw, fh) = match frame.as_slice() {
+        [_, _, w, h] => (*w, *h),
+        _ => bail!("{slug}: frame_geo missing in defaults"),
+    };
+    let scale = cfg
+        .get("scale")
+        .and_then(Value::as_f64)
+        .unwrap_or(crate::defaults::SCALE);
+    let m_per_mm = scale / 1000.0;
+    let half_e = fw / 2.0 * m_per_mm;
+    let half_n = fh / 2.0 * m_per_mm;
+    let corners = [
+        (ce - half_e, cn + half_n),
+        (ce + half_e, cn + half_n),
+        (ce - half_e, cn - half_n),
+        (ce + half_e, cn - half_n),
+    ];
+    for (i, label) in labels.iter().enumerate() {
+        let Some(text) = label.as_str() else {
+            bail!("{slug}: corner_labels[{i}] must be a string");
+        };
+        let Some((cfg_lat, cfg_lon)) = parse_dms_latlon(text) else {
+            bail!("{slug}: corner_labels[{i}] {text:?} is not a DMS lat/lon string");
+        };
+        let (e, n) = corners[i];
+        let (exp_lon, exp_lat) = geodesy::projected_to_lonlat(e, n, crs)
+            .map_err(|e| anyhow::anyhow!("{slug}: corner {i} projection: {e}"))?;
+        let dlat = (cfg_lat - exp_lat) * 3600.0;
+        let dlon = (cfg_lon - exp_lon) * 3600.0;
+        let deviation = dlat.abs().max(dlon.abs());
+        if deviation > 0.3 {
+            bail!(
+                "{slug}: corner_labels[{i}] {text:?} is {deviation:.2}″ from computed ({exp_lat:.6}, {exp_lon:.6})"
+            );
+        }
     }
     Ok(())
 }
@@ -457,6 +617,7 @@ fn check_brand(cfg: &Value, slug: &str) -> Result<()> {
 }
 
 fn validate(cfg: &Value, slug: &str) -> Result<Value> {
+    check_slug_str(slug, "slug")?;
     let Some(map) = cfg.as_object() else {
         bail!(
             "areas/{slug}.json missing keys: {}",
@@ -474,10 +635,17 @@ fn validate(cfg: &Value, slug: &str) -> Result<Value> {
             py_repr_strings(&missing)
         );
     }
+    if let Some(data_area) = map.get("data_area").filter(|v| !v.is_null()) {
+        let Some(s) = data_area.as_str() else {
+            bail!("{slug}: data_area must be a string");
+        };
+        check_slug_str(s, &format!("{slug}: data_area"))?;
+    }
     let center = check_center(cfg, slug)?;
     check_crs(cfg, slug, center)?;
     let names = check_layers(cfg, slug)?;
     check_look(cfg, slug, &names)?;
+    check_corner_labels(cfg, slug)?;
     check_declination(cfg, slug)?;
     check_prototype(cfg, slug)?;
     check_sheet_profile(cfg, slug)?;
@@ -488,6 +656,7 @@ fn validate(cfg: &Value, slug: &str) -> Result<Value> {
 }
 
 fn area_raw(slug: &str, chain: &[String]) -> Result<Value> {
+    check_slug_str(slug, "slug")?;
     if chain.iter().any(|s| s == slug) {
         let mut parts = chain.to_vec();
         parts.push(slug.to_string());
@@ -510,6 +679,7 @@ fn area_raw(slug: &str, chain: &[String]) -> Result<Value> {
         let Some(ext_slug) = ext.as_str() else {
             bail!("{slug}: extends must be a string");
         };
+        check_slug_str(ext_slug, &format!("{slug}: extends"))?;
         let mut next_chain = chain.to_vec();
         next_chain.push(slug.to_string());
         let parent = area_raw(ext_slug, &next_chain)?;
@@ -611,6 +781,62 @@ mod tests {
         let mut cfg = load("white_sands").unwrap();
         cfg["mgrs_square"] = json!("13ÉS");
         assert!(validate(&cfg, "white_sands").is_err());
+    }
+
+    #[test]
+    fn label_profile_and_classes_validate() {
+        let mut cfg = load("white_sands").unwrap();
+        cfg["label_profile"] = json!("fancy");
+        assert!(validate(&cfg, "white_sands").is_err());
+
+        let mut cfg = load("white_sands").unwrap();
+        cfg["label_classes"] = json!({"Main Roads": [{"where": "1=1"}]});
+        let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+        assert!(err.contains("name is required"), "{err}");
+
+        let mut cfg = load("white_sands").unwrap();
+        cfg["label_classes"] = json!({"Not A Layer": [{"name": "x"}]});
+        let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+        assert!(err.contains("not in labels"), "{err}");
+
+        let mut cfg = load("white_sands").unwrap();
+        cfg["label_classes"] = json!({"Main Roads": []});
+        assert!(validate(&cfg, "white_sands").is_err());
+    }
+
+    #[test]
+    fn slug_and_corner_validation_reject_corruption() {
+        for bad in [
+            "",
+            "../etc/passwd",
+            "foo/bar",
+            "foo\\bar",
+            "-leading",
+            "_leading",
+            "UpperCase",
+            "has.dot",
+            "has space",
+        ] {
+            assert!(!is_valid_slug(bad), "expected {bad:?} invalid");
+            assert!(load(bad).is_err(), "load({bad:?}) should fail");
+        }
+        for good in ["white_sands", "area-1", "0test"] {
+            assert!(is_valid_slug(good), "expected {good:?} valid");
+        }
+        let mut cfg = load("white_sands").unwrap();
+        cfg["data_area"] = json!("../secrets");
+        let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+        assert!(err.contains("data_area"), "{err}");
+        assert!(check_slug_str("../other", "test: extends").is_err());
+
+        let mut cfg = load("white_sands").unwrap();
+        cfg["corner_labels"][0] = json!("0°00′00.0″ N  0°00′00.0″ W");
+        let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+        assert!(err.contains("corner_labels[0]"), "{err}");
+        let mut cfg = load("white_sands").unwrap();
+        cfg["corner_labels"][1] = json!("not DMS");
+        let err = validate(&cfg, "white_sands").unwrap_err().to_string();
+        assert!(err.contains("not a DMS"), "{err}");
     }
 
     #[test]

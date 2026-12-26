@@ -589,7 +589,7 @@ pub fn clamp_sea(path: &Path) -> Result<()> {
             for b in 0..bands {
                 let nd = nodatas[b];
                 for x in &mut v[b * n..(b + 1) * n] {
-                    if *x < 0.0 || nd_match(*x as f64, nd) {
+                    if x.is_nan() || *x < 0.0 || nd_match(*x as f64, nd) {
                         *x = 0.0;
                     }
                 }
@@ -599,7 +599,7 @@ pub fn clamp_sea(path: &Path) -> Result<()> {
             for b in 0..bands {
                 let nd = nodatas[b];
                 for x in &mut v[b * n..(b + 1) * n] {
-                    if *x < 0.0 || nd_match(*x, nd) {
+                    if x.is_nan() || *x < 0.0 || nd_match(*x, nd) {
                         *x = 0.0;
                     }
                 }
@@ -1141,6 +1141,43 @@ mod tests {
         assert!(terrain_family_for_audit(&legacy, &dir).is_ok());
         std::fs::write(dir.join("dem_source.json"), br#"{"family":"copernicus"}"#).unwrap();
         assert_eq!(terrain_family_for_audit(&auto, &dir).unwrap(), "copernicus");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clamp_sea_zeroes_nan_and_negative_floats() {
+        let dir = std::env::temp_dir().join(format!(
+            "landnav-clamp-sea-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dem.tif");
+        let mut ds = terrio::ops::create::create_raster(
+            None,
+            &terrio::ops::create::CreateOptions {
+                size: Some((2, 2)),
+                data_type: Some(DataType::F64),
+                crs: Some(SpatialRef::from_epsg(4326).unwrap()),
+                bbox: Some([0.0, 0.0, 0.02, 0.02]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if let RasterData::F64(v) = &mut ds.raster.data {
+            v.copy_from_slice(&[-5.0, f64::NAN, 2.0, 7.0]);
+        }
+        write_geotiff(&ds, &path).unwrap();
+        clamp_sea(&path).unwrap();
+        let out = terrio::open_raster(path.to_str().unwrap()).unwrap();
+        if let RasterData::F64(v) = &out.raster.data {
+            assert_eq!(v.as_slice(), &[0.0, 0.0, 2.0, 7.0]);
+        } else {
+            panic!("expected F64 output");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

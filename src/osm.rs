@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::cartography::py_float_str;
-use crate::util::py_json_dumps;
+use crate::util::{atomic_write, py_json_dumps};
 use anyhow::{Context, Result, anyhow, bail};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -344,7 +344,7 @@ fn fetch_xml(w: f64, s: f64, e: f64, n: f64, dir: &Path) -> Result<Option<Parsed
                     .and_then(|text| parse_xml(&text));
                 match parsed {
                     Ok(parsed) => {
-                        std::fs::write(&cache, &body)
+                        atomic_write(&cache, &body)
                             .with_context(|| format!("writing {}", cache.display()))?;
                         println!(
                             "  osm api tile {:.4},{:.4},{:.4},{:.4}: {} bytes",
@@ -575,7 +575,7 @@ pub fn fill_caches(dir: &Path, w: f64, s: f64, e: f64, n: f64) -> Result<()> {
             let mut root = Map::new();
             root.insert("elements".into(), Value::Array(elements.clone()));
             let text = py_json_dumps(&Value::Object(root), true);
-            std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+            atomic_write(&path, text).with_context(|| format!("writing {}", path.display()))?;
             println!("osm api cache {}: {} elements", name, elements.len());
         }
     }

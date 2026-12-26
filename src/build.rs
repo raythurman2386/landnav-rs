@@ -6,9 +6,9 @@ use crate::cartography::{self, EmitFn, Kwargs, PyNum};
 use crate::config;
 use crate::defaults;
 use crate::dem;
-use crate::util::{py_json_dumps, py_repr_strings, truthy};
+use crate::util::{atomic_write, py_json_dumps, py_repr_strings, truthy};
 use anyhow::{Context, Result, bail};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -206,9 +206,22 @@ pub fn emit_project(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) {
     }
 
     let labels = field_obj(cfg, "labels");
-    let halo = defaults::label_halo();
+    let profile_name = cfg
+        .get("label_profile")
+        .and_then(Value::as_str)
+        .unwrap_or("classic");
+    let profile = defaults::label_profile(profile_name);
+    let profile_halo = profile.get("halo").cloned().unwrap_or_else(|| json!({}));
+    let profile_labels = profile.get("labels").cloned().unwrap_or_else(|| json!({}));
+    let label_classes = cfg
+        .get("label_classes")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     for (layer, spec) in &labels {
-        let label_defaults = defaults::label_defaults(layer);
+        let label_defaults = profile_labels
+            .get(layer)
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         let mut st = value_obj(&label_defaults);
         if let Some(over) = spec.as_object() {
             for (k, v) in over {
@@ -219,46 +232,15 @@ pub fn emit_project(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) {
             "labels.enable",
             obj(vec![("layer", s(layer)), ("on", Value::Bool(true))]),
         );
-        c(
-            "labels.field",
-            obj(vec![
-                ("layer", s(layer)),
-                ("field", st.get("field").cloned().unwrap_or(Value::Null)),
-            ]),
+        let mut field_kw = Kwargs::new();
+        field_kw.insert("layer".into(), s(layer));
+        field_kw.insert(
+            "field".into(),
+            st.get("field").cloned().unwrap_or(Value::Null),
         );
-        let mut style = Kwargs::new();
-        style.insert("layer".into(), s(layer));
-        style.insert(
-            "size".into(),
-            st.get("size").cloned().unwrap_or(Value::Null),
-        );
-        style.insert(
-            "color".into(),
-            st.get("color").cloned().unwrap_or(Value::Null),
-        );
-        if let Some(halo_map) = halo.as_object() {
-            merge_into(&mut style, halo_map);
-        }
-        if st.get("bold").map(truthy).unwrap_or(false) {
-            style.insert("bold".into(), Value::Bool(true));
-        }
-        c("labels.style", style);
-        if st.get("placement").map(truthy).unwrap_or(false) {
-            let mut placement = Kwargs::new();
-            placement.insert("layer".into(), s(layer));
-            placement.insert(
-                "position".into(),
-                st.get("placement").cloned().unwrap_or(Value::Null),
-            );
-            if st.get("repeat").map(truthy).unwrap_or(false) {
-                placement.insert(
-                    "repeat".into(),
-                    st.get("repeat").cloned().unwrap_or(Value::Null),
-                );
-                placement.insert("lineOffset".into(), Value::from(1i64));
-            }
-            c("labels.placement", placement);
-        }
+        c("labels.field", field_kw);
+        emit_label_style(c, layer, &st, &profile_halo, None);
+        emit_label_placement(c, layer, &st, None);
         // RustGIS draws labels only where scale denominator <= min ("out
         // beyond") and >= max ("in beyond"). min 70000 with no max keeps
         // labels visible at 1:70,000 and more zoomed-in scales, including
@@ -271,7 +253,186 @@ pub fn emit_project(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) {
                 ("max", Value::Null),
             ]),
         );
+        if let Some(items) = label_classes.get(layer).and_then(Value::as_array) {
+            for item in items {
+                let item_obj = item.as_object().cloned().unwrap_or_default();
+                let cls = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let mut cst = st.clone();
+                for (k, v) in &item_obj {
+                    cst.insert(k.clone(), v.clone());
+                }
+                let mut add = Kwargs::new();
+                add.insert("layer".into(), s(layer));
+                add.insert("name".into(), s(&cls));
+                if let Some(wherev) = item.get("where").filter(|v| truthy(v)) {
+                    add.insert("where".into(), wherev.clone());
+                }
+                c("labels.class.add", add);
+                let mut fkw = Kwargs::new();
+                fkw.insert("layer".into(), s(layer));
+                fkw.insert("class".into(), s(&cls));
+                fkw.insert(
+                    "field".into(),
+                    cst.get("field").cloned().unwrap_or(Value::Null),
+                );
+                c("labels.field", fkw);
+                emit_label_style(c, layer, &cst, &profile_halo, Some(&cls));
+                emit_label_placement(c, layer, &cst, Some(&cls));
+                c(
+                    "labels.scaleRange",
+                    obj(vec![
+                        ("layer", s(layer)),
+                        ("class", s(&cls)),
+                        ("min", Value::from(70000i64)),
+                        ("max", Value::Null),
+                    ]),
+                );
+            }
+        }
+        if label_classes
+            .get(layer)
+            .and_then(Value::as_array)
+            .map(|a| !a.is_empty())
+            .unwrap_or(false)
+        {
+            c(
+                "labels.class.update",
+                obj(vec![("layer", s(layer)), ("visible", Value::Bool(false))]),
+            );
+        }
     }
+}
+
+const LABEL_STYLE_KEYS: [&str; 7] = [
+    "font",
+    "spacing",
+    "stretch",
+    "background",
+    "wrapChar",
+    "wrapLength",
+    "lineAlign",
+];
+const LABEL_PLACEMENT_KEYS: [&str; 13] = [
+    "offset",
+    "overrun",
+    "otherPositions",
+    "stack",
+    "minSize",
+    "fit",
+    "abbreviations",
+    "weight",
+    "obstacleWeight",
+    "clearance",
+    "removeDuplicates",
+    "callout",
+    "guide",
+];
+
+fn emit_label_style(
+    c: &mut EmitFn<'_>,
+    layer: &str,
+    st: &Kwargs,
+    profile_halo: &Value,
+    cls: Option<&str>,
+) {
+    let mut style = Kwargs::new();
+    style.insert("layer".into(), s(layer));
+    if let Some(cls) = cls {
+        style.insert("class".into(), s(cls));
+    }
+    style.insert(
+        "size".into(),
+        st.get("size").cloned().unwrap_or(Value::Null),
+    );
+    style.insert(
+        "color".into(),
+        st.get("color").cloned().unwrap_or(Value::Null),
+    );
+    style.insert(
+        "halo".into(),
+        st.get("halo")
+            .cloned()
+            .unwrap_or_else(|| field(profile_halo, "halo")),
+    );
+    style.insert(
+        "haloColor".into(),
+        st.get("haloColor")
+            .cloned()
+            .unwrap_or_else(|| field(profile_halo, "haloColor")),
+    );
+    style.insert(
+        "haloWidth".into(),
+        st.get("haloWidth")
+            .cloned()
+            .unwrap_or_else(|| field(profile_halo, "haloWidth")),
+    );
+    if st.get("bold").map(truthy).unwrap_or(false) {
+        style.insert("bold".into(), Value::Bool(true));
+    }
+    if st.get("italic").map(truthy).unwrap_or(false) {
+        style.insert("italic".into(), Value::Bool(true));
+    }
+    for key in LABEL_STYLE_KEYS {
+        if let Some(v) = st.get(key).filter(|v| !v.is_null()) {
+            if key == "font" && !truthy(v) {
+                continue;
+            }
+            style.insert(key.to_string(), v.clone());
+        }
+    }
+    c("labels.style", style);
+}
+
+fn emit_label_placement(c: &mut EmitFn<'_>, layer: &str, st: &Kwargs, cls: Option<&str>) {
+    let extra: Vec<&str> = LABEL_PLACEMENT_KEYS
+        .iter()
+        .copied()
+        .filter(|k| st.get(*k).map(|v| !v.is_null()).unwrap_or(false))
+        .collect();
+    let has_repeat = st.get("repeat").map(truthy).unwrap_or(false);
+    let has_line_offset = st.get("lineOffset").map(|v| !v.is_null()).unwrap_or(false);
+    if !st.get("placement").map(truthy).unwrap_or(false)
+        && extra.is_empty()
+        && !has_repeat
+        && !has_line_offset
+    {
+        return;
+    }
+    let mut placement = Kwargs::new();
+    placement.insert("layer".into(), s(layer));
+    if let Some(cls) = cls {
+        placement.insert("class".into(), s(cls));
+    }
+    if let Some(position) = st.get("placement").filter(|v| truthy(v)) {
+        placement.insert("position".into(), position.clone());
+    }
+    if has_repeat {
+        placement.insert(
+            "repeat".into(),
+            st.get("repeat").cloned().unwrap_or(Value::Null),
+        );
+        let line_offset = if has_line_offset {
+            st.get("lineOffset").cloned().unwrap_or(Value::Null)
+        } else {
+            Value::from(1i64)
+        };
+        placement.insert("lineOffset".into(), line_offset);
+    } else if has_line_offset {
+        placement.insert(
+            "lineOffset".into(),
+            st.get("lineOffset").cloned().unwrap_or(Value::Null),
+        );
+    }
+    for key in LABEL_PLACEMENT_KEYS {
+        if let Some(v) = st.get(key).filter(|v| !v.is_null()) {
+            placement.insert(key.to_string(), v.clone());
+        }
+    }
+    c("labels.placement", placement);
 }
 
 pub fn emit_layout(c: &mut EmitFn<'_>, cfg: &Value, d: &Path) -> Result<()> {
@@ -981,7 +1142,7 @@ pub fn portabilize(project: &Path, cfg: &Value, d: &Path) -> Result<()> {
 
     strip_sources(&mut data);
     let out = py_json_dumps(&data, false);
-    fs::write(project, out).with_context(|| format!("failed to write {}", project.display()))?;
+    atomic_write(project, out).with_context(|| format!("failed to write {}", project.display()))?;
     Ok(())
 }
 
@@ -1288,5 +1449,64 @@ mod tests {
             .to_string();
         assert!(err.contains("prep"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn emit_project_commands(cfg: &Value) -> Vec<String> {
+        let mut cmds: Vec<String> = Vec::new();
+        let mut emit = |cmd: &str, kw: Kwargs| {
+            let v = Value::Object(kw);
+            cmds.push(format!("{cmd}={}", py_json_dumps(&v, false)));
+        };
+        emit_project(&mut emit, cfg, Path::new("/tmp/data"));
+        cmds
+    }
+
+    #[test]
+    fn cartographic_profile_emits_new_label_features_and_classes() {
+        let cmds = emit_project_commands(&config::load("white_sands").unwrap());
+        let joined = cmds.join("\n");
+        assert!(joined.contains("\"position\":\"curved\""));
+        assert!(joined.contains("\"otherPositions\":true"));
+        assert!(joined.contains("\"removeDuplicates\":"));
+        assert!(joined.contains("\"obstacleWeight\":"));
+        assert!(
+            joined
+                .contains("labels.class.add={\"layer\":\"Main Roads\",\"name\":\"Route shields\"")
+        );
+        assert!(joined.contains("\"class\":\"Route shields\",\"field\":\"ref\""));
+        assert!(joined.contains("\"background\":"));
+        assert!(
+            joined.contains("labels.class.update={\"layer\":\"Main Roads\",\"visible\":false}")
+        );
+
+        let stone = emit_project_commands(&config::load("stone_mountain").unwrap()).join("\n");
+        assert!(stone.contains("\"italic\":true"), "missing italic: {stone}");
+        assert!(stone.contains("labels.class.add={\"layer\":\"Water\",\"name\":\"Water bodies\""));
+        assert!(stone.contains("\"layer\":\"Water\",\"class\":\"Water bodies\""));
+    }
+
+    #[test]
+    fn classic_profile_keeps_legacy_command_stream() {
+        let mut cfg = config::load("white_sands").unwrap();
+        cfg["label_profile"] = json!("classic");
+        let obj = cfg.as_object_mut().unwrap();
+        obj.remove("label_classes");
+        let cmds = emit_project_commands(&cfg);
+        let joined = cmds.join("\n");
+        assert!(!joined.contains("\"italic\":true"));
+        assert!(!joined.contains("\"obstacleWeight\":"));
+        assert!(!joined.contains("labels.class."));
+    }
+
+    #[test]
+    fn explicit_placement_keys_are_emitted_for_classic() {
+        let mut cfg = config::load("white_sands").unwrap();
+        cfg["label_profile"] = json!("classic");
+        cfg.as_object_mut().unwrap().remove("label_classes");
+        cfg["labels"]["Main Roads"] = json!({"removeDuplicates": 350});
+        let joined = emit_project_commands(&cfg).join("\n");
+        assert!(
+            joined.contains("labels.placement={\"layer\":\"Main Roads\",\"removeDuplicates\":350}")
+        );
     }
 }

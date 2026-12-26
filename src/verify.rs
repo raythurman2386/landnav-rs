@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
@@ -7,8 +8,83 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::util::{py_repr_strings, py_str, truthy};
+use crate::util::{atomic_write, py_repr_strings, py_str, truthy};
 use crate::{build, config, defaults, dem};
+
+fn contains_nonempty(haystack: &str, needle: &str) -> bool {
+    !needle.is_empty() && haystack.contains(needle)
+}
+
+fn two_digit_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\A\d{2}\z").expect("valid regex"))
+}
+
+fn corner_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[NSEW]\z").expect("valid regex"))
+}
+
+fn is_graticule_tick(e: &Value, gx: f64, gy: f64, gw: f64, gh: f64) -> bool {
+    let Some(line) = e
+        .get("kind")
+        .and_then(Value::as_object)
+        .and_then(|k| k.get("Line"))
+    else {
+        return false;
+    };
+    let width_ok = line.get("width").map(|w| num_eq(w, 0.4)).unwrap_or(false);
+    if !width_ok {
+        return false;
+    }
+    let (Some(x), Some(y), Some(w), Some(h)) = (
+        e.get("x").and_then(Value::as_f64),
+        e.get("y").and_then(Value::as_f64),
+        e.get("w").and_then(Value::as_f64),
+        e.get("h").and_then(Value::as_f64),
+    ) else {
+        return false;
+    };
+    if w < h {
+        // Vertical ticks sit on top (y == gy) or bottom (y == gy + gh - 1.8)
+        // neatline edges with x strictly inside the frame span.
+        let on_top_or_bottom = (y - gy).abs() < 0.01 || (y - (gy + gh - 1.8)).abs() < 0.01;
+        on_top_or_bottom && x > gx && x < gx + gw && (h - 1.8).abs() < 0.1
+    } else if w > h {
+        // Horizontal ticks sit on left (x == gx) or right (x == gx + gw - 1.8)
+        // neatline edges with y strictly inside the frame span.
+        let on_left_or_right = (x - gx).abs() < 0.01 || (x - (gx + gw - 1.8)).abs() < 0.01;
+        on_left_or_right && y > gy && y < gy + gh && (w - 1.8).abs() < 0.1
+    } else {
+        false
+    }
+}
+
+fn min_graticule_ticks(scale: f64) -> usize {
+    ((16.0 * (scale / defaults::SCALE)).floor() as usize).clamp(4, 16)
+}
+
+fn structural_diff_keys(a: &Value, b: &Value) -> Vec<String> {
+    let mut diffs = Vec::new();
+    if let (Some(ao), Some(bo)) = (a.as_object(), b.as_object()) {
+        let mut keys: Vec<&String> = ao.keys().collect();
+        for k in bo.keys() {
+            if !ao.contains_key(k) {
+                keys.push(k);
+            }
+        }
+        for k in keys {
+            let equal = match (ao.get(k), bo.get(k)) {
+                (Some(av), Some(bv)) => json_eq(av, bv),
+                _ => false,
+            };
+            if !equal {
+                diffs.push(k.clone());
+            }
+        }
+    }
+    diffs
+}
 
 fn num_eq(v: &Value, target: f64) -> bool {
     match v {
@@ -214,12 +290,13 @@ pub fn audit(
         .and_then(|r| r.get("path"))
         .and_then(Value::as_str);
     let data = project_data_dir(&cfg, path, dem_path);
-    let (dem_detail, resolved_exists) = match dem_path.filter(|p| !p.is_empty()) {
+    let (dem_detail, dem_relative, resolved_exists) = match dem_path.filter(|p| !p.is_empty()) {
         Some(p) => {
+            let is_rel = !Path::new(p).is_absolute();
             let joined = path.parent().unwrap_or_else(|| Path::new("")).join(p);
-            (p, joined.exists())
+            (p, is_rel, joined.exists())
         }
-        None => ("", false),
+        None => ("", false, false),
     };
 
     let mut results: Vec<bool> = Vec::new();
@@ -294,7 +371,11 @@ pub fn audit(
         .and_then(|d| d.get("gm_text"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    results.push(check("G-M text", all_text.contains(gm_text), gm_text));
+    results.push(check(
+        "G-M text",
+        contains_nonempty(&all_text, gm_text),
+        gm_text,
+    ));
 
     let lower_text = all_text.to_lowercase();
     results.push(check(
@@ -314,8 +395,10 @@ pub fn audit(
     });
     results.push(check("vector sources embedded", vector_sources_ok, ""));
 
-    let packaged_dem_ok =
-        !dem_detail.is_empty() && dem_detail.ends_with("dem_wgs84.tif") && resolved_exists;
+    let packaged_dem_ok = !dem_detail.is_empty()
+        && dem_relative
+        && dem_detail.ends_with("dem_wgs84.tif")
+        && resolved_exists;
     results.push(check("packaged DEM path", packaged_dem_ok, dem_detail));
 
     let empty: Vec<String> = layers
@@ -377,8 +460,7 @@ pub fn audit(
         results.push(check("spot-elevation legend label", label_ok, ""));
     }
 
-    let two_re = Regex::new(r"\A\d{2}\z").expect("valid regex");
-    let two_digits = texts.iter().filter(|t| two_re.is_match(t)).count();
+    let two_digits = texts.iter().filter(|t| two_digit_re().is_match(t)).count();
     let profile = cfg
         .get("sheet_profile")
         .and_then(Value::as_str)
@@ -398,10 +480,9 @@ pub fn audit(
         ));
     }
 
-    let corner_re = Regex::new(r"[NSEW]\z").expect("valid regex");
     let corners = texts
         .iter()
-        .filter(|t| t.contains('′') && t.contains('″') && corner_re.is_match(t))
+        .filter(|t| t.contains('′') && t.contains('″') && corner_re().is_match(t))
         .count();
     let corner_labels = cfg
         .get("corner_labels")
@@ -439,32 +520,14 @@ pub fn audit(
         .and_then(|f| f.get("h"))
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let edges = [gx, gx + gw - 1.8, gy, gy + gh - 1.8];
     let ticks = els
         .iter()
-        .filter(|e| {
-            let Some(line) = e
-                .get("kind")
-                .and_then(Value::as_object)
-                .and_then(|k| k.get("Line"))
-            else {
-                return false;
-            };
-            let width_ok = line.get("width").map(|w| num_eq(w, 0.4)).unwrap_or(false);
-            if !width_ok {
-                return false;
-            }
-            let x = e.get("x").and_then(Value::as_f64);
-            let y = e.get("y").and_then(Value::as_f64);
-            edges.iter().any(|&v| {
-                x.map(|xv| (xv - v).abs() < 0.01).unwrap_or(false)
-                    || y.map(|yv| (yv - v).abs() < 0.01).unwrap_or(false)
-            })
-        })
+        .filter(|e| is_graticule_tick(e, gx, gy, gw, gh))
         .count();
+    let min_ticks = min_graticule_ticks(scale);
     results.push(check(
         "graticule neatline ticks",
-        ticks >= 16,
+        ticks >= min_ticks,
         &ticks.to_string(),
     ));
 
@@ -509,7 +572,7 @@ pub fn audit(
             .unwrap_or("");
         results.push(check(
             &format!("imprint ({mode})"),
-            all_text.contains(text),
+            contains_nonempty(&all_text, text),
             text,
         ));
     }
@@ -524,7 +587,7 @@ pub fn audit(
     if let Some(note) = build::resolved_vertical_note(&cfg, &data)? {
         results.push(check(
             "vertical datum note",
-            all_text.contains(&note),
+            contains_nonempty(&all_text, &note),
             &note,
         ));
     }
@@ -980,15 +1043,7 @@ pub fn verify_pipeline_project(
                 return Ok(false);
             }
             Ok((a, b)) => {
-                let mut diffs: Vec<String> = Vec::new();
-                if let (Some(ao), Some(bo)) = (a.as_object(), b.as_object()) {
-                    for (k, av) in ao {
-                        let bv = bo.get(k).unwrap_or(&Value::Null);
-                        if !json_eq(av, bv) {
-                            diffs.push(k.clone());
-                        }
-                    }
-                }
+                let diffs = structural_diff_keys(&a, &b);
                 let status = if diffs.is_empty() {
                     "identical".to_string()
                 } else {
@@ -1035,7 +1090,7 @@ pub fn write_fixture(area: &str, out: Option<&Path>) -> Result<()> {
     } else {
         format!("{}\n", normalized.join("\n"))
     };
-    std::fs::write(&path, content)?;
+    atomic_write(&path, content)?;
     Ok(())
 }
 
@@ -1064,5 +1119,32 @@ mod tests {
         let fallback = project_data_dir(&cfg, &project, None);
         assert_eq!(fallback, config::data_dir(&cfg, None));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn tick_filter_excludes_grid_box_and_scales_for_24k() {
+        let v_div =
+            json!({"x": 44.0, "y": 296.0, "w": 0.01, "h": 17.0, "kind": {"Line": {"width": 0.4}}});
+        let h_div =
+            json!({"x": 20.0, "y": 304.5, "w": 48.0, "h": 0.01, "kind": {"Line": {"width": 0.4}}});
+        assert!(!is_graticule_tick(&v_div, 20.0, 22.0, 200.0, 240.0));
+        assert!(!is_graticule_tick(&h_div, 20.0, 22.0, 200.0, 240.0));
+
+        let top_tick =
+            json!({"x": 80.0, "y": 22.0, "w": 0.01, "h": 1.8, "kind": {"Line": {"width": 0.4}}});
+        let left_tick =
+            json!({"x": 20.0, "y": 100.0, "w": 1.8, "h": 0.01, "kind": {"Line": {"width": 0.4}}});
+        assert!(is_graticule_tick(&top_tick, 20.0, 22.0, 200.0, 240.0));
+        assert!(is_graticule_tick(&left_tick, 20.0, 22.0, 200.0, 240.0));
+
+        assert_eq!(min_graticule_ticks(50_000.0), 16);
+        assert_eq!(min_graticule_ticks(25_000.0), 8);
+        assert_eq!(min_graticule_ticks(24_000.0), 7);
+        assert!(!contains_nonempty("some collar text", ""));
+        assert!(contains_nonempty("G-M ANGLE 5.0° W", "G-M ANGLE 5.0° W"));
+        let a = json!({"x": 1});
+        let b = json!({"x": 1, "y": 2});
+        assert_eq!(structural_diff_keys(&a, &b), vec!["y".to_string()]);
+        assert_eq!(structural_diff_keys(&b, &a), vec!["y".to_string()]);
     }
 }

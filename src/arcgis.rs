@@ -1,7 +1,7 @@
 //! Fetch an ArcGIS FeatureServer/MapServer layer to GeoJSON for a bbox.
 //!
 
-use crate::util::{py_repr, py_repr_strings, truthy};
+use crate::util::{atomic_write, py_repr, py_repr_strings, truthy};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -123,7 +123,7 @@ pub fn fetch_arcgis(url: &str, w: f64, s: f64, e: f64, n: f64, out: &Path) -> Re
     payload.insert("name".into(), json!(name));
     payload.insert("features".into(), Value::Array(features));
     let payload = serde_json::to_string(&Value::Object(payload))?;
-    std::fs::write(out, payload).with_context(|| format!("failed to write {}", out.display()))?;
+    atomic_write(out, payload).with_context(|| format!("failed to write {}", out.display()))?;
     println!("{}: {} features", out.display(), feature_count);
     Ok(())
 }

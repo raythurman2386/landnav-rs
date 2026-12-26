@@ -1,0 +1,228 @@
+{
+ "classic": {
+  "halo": {
+   "halo": true,
+   "haloColor": "#F7F3E8",
+   "haloWidth": 1
+  },
+  "labels": {
+   "Index Contours": {
+    "field": "ELEV",
+    "size": 6.5,
+    "color": "#6B3A1E",
+    "placement": "parallel",
+    "repeat": 900
+   },
+   "Streams": {
+    "field": "name",
+    "size": 6,
+    "color": "#2E6FA8",
+    "placement": "parallel",
+    "repeat": 500
+   },
+   "Main Roads": {
+    "field": "name",
+    "size": 6.5,
+    "color": "#B03A2E"
+   },
+   "Local Roads": {
+    "field": "name",
+    "size": 6,
+    "color": "#222222"
+   },
+   "Places": {
+    "field": "name",
+    "size": 8,
+    "color": "#222222",
+    "bold": true
+   },
+   "Peaks": {
+    "field": "ele",
+    "size": 7,
+    "color": "#222222"
+   },
+   "Ancient Sites": {
+    "field": "name",
+    "size": 8,
+    "color": "#8B0000",
+    "bold": true
+   },
+   "Walmart": {
+    "field": "name",
+    "size": 7,
+    "color": "#B03A2E",
+    "bold": true
+   },
+   "Zoning": {
+    "field": "ZONEDIST",
+    "size": 5,
+    "color": "#4B3B5C"
+   },
+   "Parcels": {
+    "field": "PARCEL",
+    "size": 4.5,
+    "color": "#444444"
+   }
+  }
+ },
+ "cartographic": {
+  "halo": {
+   "halo": true,
+   "haloColor": "#F7F3E8",
+   "haloWidth": 0.9
+  },
+  "labels": {
+   "Index Contours": {
+    "field": "ELEV",
+    "size": 6.4,
+    "color": "#6B3A1E",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 1.3,
+    "placement": "curved",
+    "repeat": 240,
+    "lineOffset": 0,
+    "weight": 3,
+    "obstacleWeight": 1,
+    "clearance": 2,
+    "overrun": 20
+   },
+   "Streams": {
+    "field": "name",
+    "size": 6.2,
+    "color": "#2E6FA8",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 0.8,
+    "italic": true,
+    "placement": "parallel",
+    "repeat": 340,
+    "lineOffset": 1.2,
+    "weight": 5,
+    "obstacleWeight": 1,
+    "clearance": 2,
+    "removeDuplicates": 300,
+    "overrun": 35
+   },
+   "Water": {
+    "field": "name",
+    "size": 7,
+    "color": "#2E6FA8",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 0.8,
+    "italic": true,
+    "placement": "center",
+    "spacing": 0.4,
+    "otherPositions": true,
+    "stack": true,
+    "minSize": 6,
+    "weight": 6,
+    "obstacleWeight": 1,
+    "clearance": 3,
+    "removeDuplicates": 420
+   },
+   "Trails": {
+    "field": "name",
+    "size": 5.9,
+    "color": "#555555",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 0.8,
+    "placement": "curved",
+    "repeat": 320,
+    "lineOffset": 1,
+    "weight": 2,
+    "obstacleWeight": 1,
+    "clearance": 2,
+    "removeDuplicates": 260,
+    "overrun": 40
+   },
+   "Local Roads": {
+    "field": "name",
+    "size": 6,
+    "color": "#2B2B2B",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 0.7,
+    "placement": "curved",
+    "lineOffset": 1,
+    "weight": 3,
+    "obstacleWeight": 1,
+    "clearance": 2,
+    "removeDuplicates": 240,
+    "overrun": 25
+   },
+   "Main Roads": {
+    "field": "name",
+    "size": 6.6,
+    "color": "#B03A2E",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 1,
+    "placement": "curved",
+    "repeat": 300,
+    "lineOffset": 1.2,
+    "weight": 8,
+    "obstacleWeight": 7,
+    "clearance": 2,
+    "removeDuplicates": 220,
+    "overrun": 12
+   },
+   "Places": {
+    "field": "name",
+    "size": 8.8,
+    "color": "#1B1B1B",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 1.1,
+    "bold": true,
+    "placement": "auto",
+    "otherPositions": true,
+    "stack": true,
+    "minSize": 7.2,
+    "weight": 10,
+    "obstacleWeight": 10,
+    "clearance": 4
+   },
+   "Peaks": {
+    "field": "ele",
+    "size": 7,
+    "color": "#1B1B1B",
+    "halo": true,
+    "haloColor": "#F7F3E8",
+    "haloWidth": 0.8,
+    "placement": "aboveRight",
+    "offset": [
+     1.6,
+     0.4
+    ],
+    "weight": 7,
+    "obstacleWeight": 6,
+    "clearance": 2
+   },
+   "Ancient Sites": {
+    "field": "name",
+    "size": 8,
+    "color": "#8B0000",
+    "bold": true
+   },
+   "Walmart": {
+    "field": "name",
+    "size": 7,
+    "color": "#B03A2E",
+    "bold": true
+   },
+   "Zoning": {
+    "field": "ZONEDIST",
+    "size": 5,
+    "color": "#4B3B5C"
+   },
+   "Parcels": {
+    "field": "PARCEL",
+    "size": 4.5,
+    "color": "#444444"
+   }
+  }
+ }
+}
