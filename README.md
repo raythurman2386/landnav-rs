@@ -34,6 +34,7 @@ If you do not have `rustgis-cli` on your `PATH`, `prep`, `declination`, `fixture
 - **OSM vector prep**: tiled OSM core API fetching with retry/caching (`prep.osm: "core_api"`), or cached Overpass responses; filters `military=*` features and derives roads, trails, streams, water, vegetation, buildings, places, peaks, and sites as GeoJSON.
 - **Contours in Rust**: strip-wise terrio contour extraction into GeoPackages at configurable intervals; index levels are explicit or auto-generated across the DEM range; optional feet conversion.
 - **Cartographic standards**: 1:50,000 detail (10 × 12 km) or 480 × 640 mm full-sheet profile, measured 1 km grid, corner DMS labels, graticule ticks, legend, scale bar, grid-reference box, spot elevations, and prong declination diagram.
+- **Cartographic labels**: shared `"classic"`/`"cartographic"` profiles (`src/label_profiles.json`), per-layer halos, curved/parallel line placement, collision priorities, duplicate suppression, italic blue hydrography, and `label_classes` for route shields and road names. All four sample configs use `"label_profile": "cartographic"` with route-shield classes.
 - **Deterministic builds**: emits the RustGIS command stream from shared standards plus area config; golden command fixtures catch regressions.
 - **Audit tooling**: validates saved projects against the cartographic checklist; `materialize` exports a committed project back to offline prep fixtures.
 - **ArcGIS helper**: fetch an ArcGIS FeatureServer/MapServer layer to GeoJSON for a bounding box.
@@ -159,7 +160,8 @@ Key concepts:
 
 - **Frame**: default detail profile is a 240 × 320 mm page with a 200 × 240 mm frame = 10 × 12 km at 1:50,000. Set `prep.bbox` to cover the frame plus preparation margin.
 - **Center rule**: choose a whole-kilometre UTM centre, then offset +500 m east and +500 m north so grid lines cross the neatline instead of coinciding with it.
-- **Labels**: only layers listed in `labels` receive labels; `labels` keys must exist in `layers`, and a layer with no default label style needs a complete override.
+- **Geodetic validation**: config load checks WMM2025 declination/epoch, CRS grid convergence, MGRS square, center coordinates, and corner DMS labels (0.3″); slugs and `data_area` are restricted to safe lowercase identifiers.
+- **Labels**: only layers listed in `labels` receive labels; `labels` keys must exist in `layers`, and a layer with no default label style needs a complete override. New sheets use `"label_profile": "cartographic"`; `label_classes` splits mixed layers (e.g. `Main Roads` route shields vs road names). See [`docs/CONFIG.md`](docs/CONFIG.md#label-profiles-and-route-shields).
 - **Empty layers**: remove any layer whose prep output has zero features from `layers`, `labels`, and `legend` overrides.
 - **Thematic layers**: `prep.census_grid: true` requires a `["Census Housing", "census_housing.geojson"]` entry in `layers`; place it below contours/roads/labels so the 75%-transparent cell fill does not cover land-nav line work. The layer carries `TOTAL_HOUSING`, `TOTAL_GROUP_QUARTERS`, `AREALAND`, `AREAWATER`, state fields and `HU_CLASS` (classes `0`, `1-10`, `11-50`, `51-150`, `151+`). See [`docs/CONFIG.md`](docs/CONFIG.md#optional-thematic-layers).
 - **Terrain credit**: write `"Terrain: {terrain}"` in `credit` and the build resolves `USGS 3DEP`, `Copernicus GLO-30`, or `SRTM 30 m` from `dem_source.json`. Copernicus sheets also emit the required licence notice automatically.
@@ -174,7 +176,7 @@ cargo fmt --check
 ./target/release/landnav verify-pipeline --commands
 ```
 
-The crate has unit tests for config/repo-root discovery, shipped-config validation (WMM2025 declination, CRS convergence, MGRS/UTM, center coordinates), CLI argument parsing (including negative bboxes), DEM tile selection/resampling and sea-mode rules, tile snapping, strip-wise/auto-index contouring, projection and MGRS helpers, float formatting, JSON/repr compatibility, SHA-1, OSM cache validation, and Census grid region/class/ACLF/frame-overlap logic. `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice, vertical-datum note).
+The crate has unit tests for config/repo-root discovery, shipped-config validation (WMM2025 declination, CRS convergence, MGRS/UTM, center coordinates, corner DMS, label profiles/classes, slug safety), label profile/class command emission and classic compatibility, CLI argument parsing (including negative bboxes), DEM tile selection/resampling and sea-mode rules, tile snapping, strip-wise/auto-index contouring, projection/graticule/MGRS helpers, float formatting, JSON/repr compatibility, atomic writes, SHA-1, OSM cache validation, and Census grid region/class/ACLF/frame-overlap logic. `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice, vertical-datum note).
 
 ## Design notes
 

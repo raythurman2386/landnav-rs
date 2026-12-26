@@ -18,7 +18,7 @@ Each map is defined by one file: `areas/<slug>.json`. No per-area code is needed
   "crs": "EPSG:32613",
   "zone": 13,
   "center": { "e": 384500, "n": 3628500, "lon": -106.233431168, "lat": 32.788376063 },
-  "corner_labels": ["NW", "NE", "SW", "SE"],
+  "corner_labels": ["32°50′31.0″ N  106°17′15.3″ W", "32°50′34.8″ N  106°10′50.7″ W", "32°44′01.4″ N  106°17′09.7″ W", "32°44′05.2″ N  106°10′45.6″ W"],
   "mgrs_square": "13S CS",
   "title": "EXAMPLE, COLORADO",
   "subtitle": "DETAIL SHEET  •  1:50,000  •  20 m CONTOURS",
@@ -34,10 +34,10 @@ Each map is defined by one file: `areas/<slug>.json`. No per-area code is needed
   "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
   "declination": {
     "asset": "declination_example.png",
-    "gm_text": "G-M ANGLE 7.6° E  •  MAGNETIC NORTH 7.8° E OF TRUE",
-    "decl": 7.777,
-    "conv": 0.199162,
-    "gm": 7.6,
+    "gm_text": "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 7.5° E OF TRUE",
+    "decl": 7.46,
+    "conv": -0.665671,
+    "gm": 8.1,
     "year": 2026,
     "epoch": 2026.0
   },
@@ -65,20 +65,22 @@ See `src/config.rs` for validation rules and defaults.
 | `sheet_profile` | `"detail"` (default; 240 × 320 mm page, 200 × 240 mm frame = 10 × 12 km at 1:50,000) or `"full"` (480 × 640 mm page, 440 × 560 mm frame = 22 × 28 km at 1:50,000). A full-profile config needs a matching larger `prep.bbox` and recomputed corners. |
 | `crs`, `zone` | UTM CRS (`EPSG:326xx` north / `EPSG:327xx` south) and numeric zone 1–60. Validation checks hemisphere, standard UTM zone for `center.lon` (including Norway/Svalbard rules), and that `center.e/n` matches `center.lon/lat` within 1 m. |
 | `center` | `{e, n, lon, lat}` UTM and geographic coordinates of the frame centre. Use a whole-kilometre E/N plus **+500 m east and +500 m north**. |
-| `corner_labels` | Four DMS strings for NW, NE, SW, SE corners at `E ± 5000 m`, `N ± 6000 m` for detail (full profile uses its own frame). |
+| `corner_labels` | Four DMS strings for NW, NE, SW, SE corners at `E ± 5000 m`, `N ± 6000 m` for detail (full profile uses its own frame). Validation rejects strings more than 0.3″ from the projected frame corners. |
 | `mgrs_square` | MGRS zone/band + 100 km square letters, e.g. `13S CS`. Validated against the center coordinate; the grid-reference box shows the center's actual 100 m MGRS reference. |
 | `title`, `subtitle` | Map collar heading and subtitle. |
 | `layers` | Ordered `[display name, filename]` pairs from bottom to top. First layer must be `Relief` (`dem_wgs84.tif`). Every layer must have data or be removed. |
 | `relief` | `shadow` and `ambient` for the Eisenlohr/shaded-relief symbology; transparency stays 100 (no hillshade on standard sheets). |
 | `style`, `style_order` | Optional per-layer overrides of the standard layer styles. |
-| `labels` | Ordered mapping of layer name to label settings (`Index Contours`, `Streams`, `Main Roads`, `Local Roads`, `Places`, `Peaks`, `Ancient Sites`, etc.). Only listed layers are labelled. |
+| `label_profile` | Shared label defaults: `"classic"` (default; byte-compatible legacy stream) or `"cartographic"` (richer profile used by the four example configs; see below). Shared values live in `src/label_profiles.json`. |
+| `labels` | Ordered mapping of layer name to label settings (`Index Contours`, `Streams`, `Water`, `Trails`, `Main Roads`, `Local Roads`, `Places`, `Peaks`, `Ancient Sites`, etc.). Only listed layers are labelled. Per-layer overrides accept style keys (`size`, `color`, `bold`, `italic`, `halo`, `haloColor`, `haloWidth`, `font`, `spacing`, `stretch`, `background`, `wrapChar`, `wrapLength`, `lineAlign`) and placement keys (`placement`, `repeat`, `lineOffset`, `offset`, `overrun`, `otherPositions`, `stack`, `minSize`, `fit`, `abbreviations`, `weight`, `obstacleWeight`, `clearance`, `removeDuplicates`, `callout`, `guide`). |
+| `label_classes` | Optional per-layer label classes: `{"<layer>": [{"name": "...", "where": "SQL where clause", ...style/placement overrides}]}`. Each layer must appear in `labels`; when classes are present the default class is hidden. Example target: `Main Roads` split into `Route shields` for `ref` and `Road names` for `name`. |
 | `legend`, `page_color`, `title_size`, `title_color`, `title_x`, `title_w` | Optional collar/page overrides. |
 | `contour_note`, `utm_note`, `vertical_note` | Collar strings emitted on the sheet. `vertical_note` supports `{vertical_datum}`, `{terrain}`, `{terrain_upper}`, and `{dem_resolution}`; a literal note is validated against the packaged DEM source (including fallbacks) and must name the correct vertical datum and source. |
 | `brand` | `{"mode": "public" \| "client" \| "none", "text": "..."}`. Mode selects the standard imprint; `text` overrides it (≤120 chars); `none` is white-label. |
 | `declination` | `{asset, gm_text, decl, conv, gm, year, epoch}`. `epoch` is the decimal WMM year (defaults to `year`), `decl` is WMM2025 magnetic declination (east positive), `conv` is CRS grid convergence (east positive), and `gm = decl - conv`. Values are validated against WMM2025 + terrio-crs to 0.005°/0.001° and `gm_text` must show the computed one-decimal values. |
 | `credit` | Collar credit line. Use `"Terrain: {terrain}"` so the build fills the source actually packaged (`USGS 3DEP`, `Copernicus GLO-30`, `SRTM 30 m`). |
 | `basemap` | Optional RustGIS basemap params; `{"name": "blank"}` on coastal sheets to avoid a generalized world coastline. |
-| `data_area` | Optional existing `data/<slug>/` area to reuse inputs from. |
+| `data_area` | Optional existing `data/<slug>/` area to reuse inputs from; slug must match `^[a-z0-9][a-z0-9_-]*$`. |
 | `prototype` | `true` skips the area in audits/fixture checks. |
 | `scale` | Optional layout scale; default `50000`. |
 
@@ -170,6 +172,35 @@ Default style for the `Census Housing` layer is a graduated fill on `TOTAL_HOUSI
 - `forest.geojson` (from `veg`), `water.geojson`, `buildings.geojson`, `places.geojson`, `peaks.geojson`, `sites.geojson`
 
 Configured `layers` entries are emitted with these filenames; remove layers with zero features from `layers`, `labels`, and `legend` overrides rather than drawing empty layers. `military=*` features and `prep.military_extra` matches are filtered when deriving vectors.
+
+## Label profiles and route shields
+
+Shared label defaults live in `src/label_profiles.json` so the `"classic"` and
+`"cartographic"` profiles stay in one table. `"classic"` remains the default for
+backward-compatible command streams; the four example configs use
+`"label_profile": "cartographic"`.
+
+The cartographic profile enables:
+
+- blue italic hydrography (`Streams`, `Water`), curved/parallel line labels,
+  and paper-coloured halos sized per layer (`0.7–1.3 pt`) instead of one
+  universal halo;
+- collision priorities (`weight`), feature-geometry blocking (`obstacleWeight`),
+  label clearance, duplicate suppression (`removeDuplicates`), multi-position
+  placement (`otherPositions`), polygon stacking (`stack`) and minimum size;
+- label classes (`label_classes`) for mixed layers: `Main Roads` renders a
+  compact paper-filled rounded route marker containing `ref` in `Route shields`
+  and the red curved road name in `Road names`; `Water` polygons can use a
+  `Water bodies` class so rivers/sloughs are labelled only by the line layer.
+
+Distances in `labels.placement` (`repeat`, `overrun`, `clearance`,
+`removeDuplicates`) are in **map points**, not ground metres. At 1:50,000,
+1 pt = 0.3528 mm ≈ 17.6 m on the ground; the 10 × 12 km frame is about
+567 × 680 pt. Keep line-label repeats around 240–360 pt (4–6 km) and duplicate
+suppression around 200–320 pt (3.5–5.6 km) so long rivers and highways are
+labelled a few times, not every kilometre. Use `ref`/`name` SQL in `where` only
+on layers whose prepared fields contain those attributes; if a layer has no
+`ref` field, omit the shield class.
 
 ## Full-sheet profile
 

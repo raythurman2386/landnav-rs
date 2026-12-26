@@ -30,7 +30,10 @@ impl PyNum {
                 if let Some(i) = n.as_i64() {
                     PyNum::Int(i)
                 } else if let Some(u) = n.as_u64() {
-                    PyNum::Int(u as i64)
+                    match i64::try_from(u) {
+                        Ok(i) => PyNum::Int(i),
+                        Err(_) => PyNum::Float(u as f64),
+                    }
                 } else {
                     PyNum::Float(n.as_f64().unwrap_or(0.0))
                 }
@@ -94,6 +97,16 @@ pub fn py_round2(x: f64) -> f64 {
     }
     let s = format!("{:.2}", x);
     s.parse::<f64>().unwrap_or(x)
+}
+
+/// Match `rustgis-cli map.convertPosition`, which reports projected
+/// coordinates truncated to 3 decimals; the reference build projects
+/// graticule ticks through that command.
+fn trunc3(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    (x * 1000.0).trunc() / 1000.0
 }
 
 pub fn page_from_utm(
@@ -257,8 +270,8 @@ pub fn add_graticule_ticks(
         let lon_min = PyNum::Float(k as f64 / 60.0);
         let top_e = east_at(lon_min, lat_top, crs)?;
         let bottom_e = east_at(lon_min, lat_bottom, crs)?;
-        let top_x = tick_x(top_e);
-        let bottom_x = tick_x(bottom_e);
+        let top_x = tick_x(PyNum::Float(trunc3(top_e.as_f64())));
+        let bottom_x = tick_x(PyNum::Float(trunc3(bottom_e.as_f64())));
         let ticks = [(top_x, fy), (bottom_x, fy + fh - 1.8)];
         for (x, y) in ticks {
             if fx + 2.0 < x && x < fx + fw - 2.0 {
@@ -284,8 +297,8 @@ pub fn add_graticule_ticks(
         let lat_min = PyNum::Float(k as f64 / 60.0);
         let left_n = north_at(lon_left, lat_min, crs)?;
         let right_n = north_at(lon_right, lat_min, crs)?;
-        let left_y = tick_y(left_n);
-        let right_y = tick_y(right_n);
+        let left_y = tick_y(PyNum::Float(trunc3(left_n.as_f64())));
+        let right_y = tick_y(PyNum::Float(trunc3(right_n.as_f64())));
         let ticks = [(fx, left_y), (fx + fw - 1.8, right_y)];
         for (x, y) in ticks {
             if fy + 2.0 < y && y < fy + fh - 2.0 {
@@ -408,5 +421,20 @@ mod tests {
         );
         assert!((x - 140.0).abs() < 1e-9);
         assert!((y - 142.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn projected_coordinate_truncation_matches_rustgis_cli() {
+        assert_eq!(trunc3(627377.749958), 627377.749);
+        assert_eq!(trunc3(493521.250285), 493521.25);
+        assert_eq!(trunc3(-1.2349), -1.234);
+        assert_eq!(py_round2(110.425), 110.42);
+    }
+
+    #[test]
+    fn py_num_handles_large_u64() {
+        let big = serde_json::json!(u64::MAX);
+        assert!(matches!(PyNum::from_value(&big), PyNum::Float(_)));
+        assert_eq!(PyNum::from_value(&serde_json::json!(42)).py_str(), "42");
     }
 }
