@@ -33,6 +33,7 @@ layer.marker={"layer":"Places","shape":"square","size":1.9}
 layer.color={"layer":"Places","color":"#222222"}
 layer.marker={"layer":"Peaks","shape":"circle","size":1.2}
 layer.color={"layer":"Peaks","color":"#222222"}
+layer.outline={"layer":"Peaks","color":"#222222","width":0.2}
 layer.marker={"layer":"Ancient Sites","shape":"triangle","size":3.2}
 layer.color={"layer":"Ancient Sites","color":"#8B0000"}
 layer.referenceScale={"layer":"Water","scale":50000}

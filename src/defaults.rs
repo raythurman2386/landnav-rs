@@ -105,6 +105,9 @@ pub fn style_defaults() -> Value {
         "Peaks": {
             "layer.marker": {"shape": "circle", "size": 1.2},
             "layer.color": {"color": "#222222"},
+            // RustGIS defaults a point marker's outline to white at 1 pt,
+            // covering the 1.2 pt fill and rendering a white spot-elevation dot.
+            "layer.outline": {"color": "#222222", "width": 0.2},
         },
         "Ancient Sites": {
             "layer.marker": {"shape": "triangle", "size": 3.2},
@@ -453,6 +456,15 @@ pub fn geometry_for(cfg: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spot_elevation_marker_has_dark_outline() {
+        let peaks = style_defaults();
+        assert_eq!(
+            peaks["Peaks"]["layer.outline"],
+            json!({"color": "#222222", "width": 0.2})
+        );
+    }
 
     #[test]
     fn shared_label_profiles_are_loaded() {

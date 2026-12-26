@@ -29,6 +29,7 @@ layer.marker={"layer":"Places","shape":"square","size":1.9}
 layer.color={"layer":"Places","color":"#222222"}
 layer.marker={"layer":"Peaks","shape":"circle","size":1.2}
 layer.color={"layer":"Peaks","color":"#222222"}
+layer.outline={"layer":"Peaks","color":"#222222","width":0.2}
 layer.referenceScale={"layer":"Water","scale":50000}
 layer.referenceScale={"layer":"Intermediate Contours","scale":50000}
 layer.referenceScale={"layer":"Index Contours","scale":50000}
