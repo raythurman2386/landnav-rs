@@ -20,16 +20,17 @@ Each map is defined by one file: `areas/<slug>.json`. No per-area code is needed
   "center": { "e": 384500, "n": 3628500, "lon": -106.233431168, "lat": 32.788376063 },
   "corner_labels": ["32°50′31.0″ N  106°17′15.3″ W", "32°50′34.8″ N  106°10′50.7″ W", "32°44′01.4″ N  106°17′09.7″ W", "32°44′05.2″ N  106°10′45.6″ W"],
   "mgrs_square": "13S CS",
-  "title": "EXAMPLE, COLORADO",
-  "subtitle": "DETAIL SHEET  •  1:50,000  •  20 m CONTOURS",
+  "title": "EXAMPLE, NEW MEXICO",
+  "subtitle": "DETAIL SHEET  •  1:50,000  •  5 m CONTOURS",
   "layers": [
     ["Relief", "dem_wgs84.tif"],
-    ["Intermediate Contours", "contours20.gpkg"],
-    ["Index Contours", "contours100.gpkg"]
+    ["Intermediate Contours", "contours5.gpkg"],
+    ["Index Contours", "contours25.gpkg"]
   ],
   "relief": { "shadow": 0.18, "ambient": 0.5 },
-  "labels": { "Index Contours": { "size": 6.5, "repeat": 900 } },
-  "contour_note": "CONTOUR INTERVAL 20 METERS",
+  "label_profile": "cartographic",
+  "labels": { "Index Contours": {} },
+  "contour_note": "CONTOUR INTERVAL 5 METERS",
   "utm_note": "WGS 84 / UTM 13N / 1 km GRID",
   "vertical_note": "VERTICAL: NAVD88 / 3DEP 10 m DEM",
   "declination": {
@@ -43,11 +44,11 @@ Each map is defined by one file: `areas/<slug>.json`. No per-area code is needed
   },
   "credit": "ILLUSTRATIVE MAP — NOT FOR NAVIGATION  •  Terrain: {terrain}  •  Features: OpenStreetMap",
   "prep": {
-    "bbox": [-104.787, 44.532, -104.648, 44.649],
+    "bbox": [-106.304, 32.72, -106.163, 32.857],
     "dem": { "kind": "auto" },
     "units": "meters",
-    "interval": 20,
-    "index_levels": [1200, 1300, 1400, 1500, 1600],
+    "interval": 5,
+    "index_levels": [1200, 1225],
     "osm": "core_api",
     "split_queries": true,
     "military_extra": []
@@ -74,12 +75,14 @@ See `src/config.rs` for validation rules and defaults.
 | `label_profile` | Shared label defaults: `"classic"` (default; byte-compatible legacy stream) or `"cartographic"` (richer profile used by the four example configs; see below). Shared values live in `src/label_profiles.json`. |
 | `labels` | Ordered mapping of layer name to label settings (`Index Contours`, `Streams`, `Water`, `Trails`, `Main Roads`, `Local Roads`, `Places`, `Peaks`, `Ancient Sites`, etc.). Only listed layers are labelled. Per-layer overrides accept style keys (`size`, `color`, `bold`, `italic`, `halo`, `haloColor`, `haloWidth`, `font`, `spacing`, `stretch`, `background`, `wrapChar`, `wrapLength`, `lineAlign`) and placement keys (`placement`, `repeat`, `lineOffset`, `offset`, `overrun`, `otherPositions`, `stack`, `minSize`, `fit`, `abbreviations`, `weight`, `obstacleWeight`, `clearance`, `removeDuplicates`, `callout`, `guide`). |
 | `label_classes` | Optional per-layer label classes: `{"<layer>": [{"name": "...", "where": "SQL where clause", ...style/placement overrides}]}`. Each layer must appear in `labels`; when classes are present the default class is hidden. Example target: `Main Roads` split into `Route shields` for `ref` and `Road names` for `name`. |
-| `legend`, `page_color`, `title_size`, `title_color`, `title_x`, `title_w` | Optional collar/page overrides. |
+| `legend`, `grid_box`, `page_color`, `title_size`, `title_color`, `title_x`, `title_w` | Optional collar/page overrides (`grid_box` overrides `{x, y, w, h}` of the grid-reference box). |
+| `inset` | Optional inset map frame (`{x, y, w, h, scale, lon, lat, title}`). |
 | `contour_note`, `utm_note`, `vertical_note` | Collar strings emitted on the sheet. `vertical_note` supports `{vertical_datum}`, `{terrain}`, `{terrain_upper}`, and `{dem_resolution}`; a literal note is validated against the packaged DEM source (including fallbacks) and must name the correct vertical datum and source. |
 | `brand` | `{"mode": "public" \| "client" \| "none", "text": "..."}`. Mode selects the standard imprint; `text` overrides it (≤120 chars); `none` is white-label. |
 | `declination` | `{asset, gm_text, decl, conv, gm, year, epoch}`. `epoch` is the decimal WMM year (defaults to `year`), `decl` is WMM2025 magnetic declination (east positive), `conv` is CRS grid convergence (east positive), and `gm = decl - conv`. Values are validated against WMM2025 + terrio-crs to 0.005°/0.001° and `gm_text` must show the computed one-decimal values. |
 | `credit` | Collar credit line. Use `"Terrain: {terrain}"` so the build fills the source actually packaged (`USGS 3DEP`, `Copernicus GLO-30`, `SRTM 30 m`). |
 | `basemap` | Optional RustGIS basemap params; `{"name": "blank"}` on coastal sheets to avoid a generalized world coastline. |
+| `extends` | Optional slug of another config in `areas/` to inherit from via deep merge (cycles are rejected). |
 | `data_area` | Optional existing `data/<slug>/` area to reuse inputs from; slug must match `^[a-z0-9][a-z0-9_-]*$`. |
 | `prototype` | `true` skips the area in audits/fixture checks. |
 | `scale` | Optional layout scale; default `50000`. |
