@@ -42,7 +42,7 @@ If you do not have `rustgis-cli` on your `PATH`, `prep`, `declination`, `fixture
 
 ## Requirements
 
-- Rust toolchain with `cargo` (developed with Rust 1.99, edition 2024)
+- Rust toolchain with `cargo` (developed with Rust 1.100, edition 2024)
 - `rustgis-cli` on `PATH`
 - ImageMagick 7 (`magick`) on `PATH` (for declination PNG generation)
 - Network access for `prep` (unless using pre-populated data caches):
@@ -176,7 +176,7 @@ cargo fmt --check
 ./target/release/landnav verify-pipeline --commands
 ```
 
-The crate has unit tests for config/repo-root discovery, shipped-config validation (WMM2025 declination, CRS convergence, MGRS/UTM, center coordinates, corner DMS, label profiles/classes, slug safety), label profile/class command emission and classic compatibility, CLI argument parsing (including negative bboxes), DEM tile selection/resampling and sea-mode rules, tile snapping, strip-wise/auto-index contouring, projection/graticule/MGRS helpers, float formatting, JSON/repr compatibility, atomic writes, SHA-1, OSM cache validation, and Census grid region/class/ACLF/frame-overlap logic. `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice, vertical-datum note).
+The crate has unit tests for config/repo-root discovery, shipped-config validation (WMM2025 declination, CRS convergence, MGRS/UTM, center coordinates, corner DMS, label profiles/classes, slug safety), label profile/class command emission and classic compatibility, CLI argument parsing (including negative bboxes), DEM tile selection/resampling and sea-mode rules, tile snapping, strip-wise/auto-index contouring, projection/graticule/MGRS helpers, float formatting, JSON/repr compatibility, atomic writes, SHA-1, OSM cache validation, and Census grid region/class/ACLF/frame-overlap logic. An integration test ([`tests/label_render.rs`](tests/label_render.rs)) also verifies that feature labels render at 1:50,000 and 1:24,000 when `rustgis-cli` and prepared `data/kilauea/` inputs are available (skipped automatically otherwise; set `LANDNAV_REQUIRE_RENDER=1` to require it or `LANDNAV_RENDER_OUT=<dir>` to keep the exported PNGs). `verify-pipeline --commands` checks the four example sheets; once a sheet is prepped/built, `landnav verify [slug]` runs the full project audit (grid, CRS, legend, collar, embedded vectors, DEM path, DMS corners, ticks, imprint, Copernicus notice, vertical-datum note).
 
 ## Design notes
 
